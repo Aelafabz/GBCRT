@@ -1,0 +1,126 @@
+package com.telebirr.forwarder.data.local
+
+import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.telebirr.forwarder.data.crypto.CryptoManager
+import com.telebirr.forwarder.data.engine.CustomRegexRules
+import com.telebirr.forwarder.data.engine.EngineRegistry
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+
+private val Context.dataStore by preferencesDataStore(name = "telebirr_forwarder_prefs")
+
+data class ForwarderSettings(
+    val webhookUrl: String,
+    val authToken: String,
+    val customHeaderKey: String,
+    val customHeaderValue: String,
+    val includedNumbers: String,
+    val excludedNumbers: String,
+    val activeEngineId: String,
+    val customRegexRules: CustomRegexRules,
+    val isEncryptionEnabled: Boolean,
+    val encryptionKey: String,
+    val isEnabled: Boolean,
+    val retentionDays: Int
+)
+
+class PreferencesManager(private val context: Context) {
+
+    companion object {
+        val KEY_WEBHOOK_URL = stringPreferencesKey("webhook_url")
+        val KEY_AUTH_TOKEN = stringPreferencesKey("auth_token")
+        val KEY_CUSTOM_HEADER_KEY = stringPreferencesKey("custom_header_key")
+        val KEY_CUSTOM_HEADER_VAL = stringPreferencesKey("custom_header_val")
+        val KEY_INCLUDED_NUMBERS = stringPreferencesKey("included_numbers")
+        val KEY_EXCLUDED_NUMBERS = stringPreferencesKey("excluded_numbers")
+        val KEY_ACTIVE_ENGINE_ID = stringPreferencesKey("active_engine_id")
+
+        val KEY_REGEX_TXN = stringPreferencesKey("regex_txn")
+        val KEY_REGEX_AMOUNT = stringPreferencesKey("regex_amount")
+        val KEY_REGEX_BALANCE = stringPreferencesKey("regex_balance")
+        val KEY_REGEX_COUNTERPARTY = stringPreferencesKey("regex_counterparty")
+        val KEY_REGEX_DATE = stringPreferencesKey("regex_date")
+
+        val KEY_IS_ENCRYPTED = booleanPreferencesKey("is_encrypted")
+        val KEY_ENCRYPTION_KEY = stringPreferencesKey("encryption_key")
+
+        val KEY_IS_ENABLED = booleanPreferencesKey("is_enabled")
+        val KEY_RETENTION_DAYS = intPreferencesKey("retention_days")
+
+        const val DEFAULT_WEBHOOK_URL = "http://10.0.2.2:8000/api/telebirr/webhook"
+        const val DEFAULT_INCLUDED = "telebirr, 127"
+        const val DEFAULT_EXCLUDED = ""
+    }
+
+    val settingsFlow: Flow<ForwarderSettings> = context.dataStore.data.map { prefs ->
+        val defaultRules = CustomRegexRules()
+        val rules = CustomRegexRules(
+            txnIdPattern = prefs[KEY_REGEX_TXN] ?: defaultRules.txnIdPattern,
+            amountPattern = prefs[KEY_REGEX_AMOUNT] ?: defaultRules.amountPattern,
+            balancePattern = prefs[KEY_REGEX_BALANCE] ?: defaultRules.balancePattern,
+            counterpartyPattern = prefs[KEY_REGEX_COUNTERPARTY] ?: defaultRules.counterpartyPattern,
+            datePattern = prefs[KEY_REGEX_DATE] ?: defaultRules.datePattern
+        )
+
+        // Generate default key if absent
+        val storedKey = prefs[KEY_ENCRYPTION_KEY] ?: "telebirr-secret-encryption-key-2026!"
+
+        ForwarderSettings(
+            webhookUrl = prefs[KEY_WEBHOOK_URL] ?: DEFAULT_WEBHOOK_URL,
+            authToken = prefs[KEY_AUTH_TOKEN] ?: "",
+            customHeaderKey = prefs[KEY_CUSTOM_HEADER_KEY] ?: "X-API-KEY",
+            customHeaderValue = prefs[KEY_CUSTOM_HEADER_VAL] ?: "",
+            includedNumbers = prefs[KEY_INCLUDED_NUMBERS] ?: DEFAULT_INCLUDED,
+            excludedNumbers = prefs[KEY_EXCLUDED_NUMBERS] ?: DEFAULT_EXCLUDED,
+            activeEngineId = prefs[KEY_ACTIVE_ENGINE_ID] ?: EngineRegistry.ENGINE_TELEBIRR_STANDARD,
+            customRegexRules = rules,
+            isEncryptionEnabled = prefs[KEY_IS_ENCRYPTED] ?: true,
+            encryptionKey = storedKey,
+            isEnabled = prefs[KEY_IS_ENABLED] ?: true,
+            retentionDays = prefs[KEY_RETENTION_DAYS] ?: 7
+        )
+    }
+
+    suspend fun getSettings(): ForwarderSettings = settingsFlow.first()
+
+    suspend fun saveSettings(settings: ForwarderSettings) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_WEBHOOK_URL] = settings.webhookUrl.trim()
+            prefs[KEY_AUTH_TOKEN] = settings.authToken.trim()
+            prefs[KEY_CUSTOM_HEADER_KEY] = settings.customHeaderKey.trim()
+            prefs[KEY_CUSTOM_HEADER_VAL] = settings.customHeaderValue.trim()
+            prefs[KEY_INCLUDED_NUMBERS] = settings.includedNumbers.trim()
+            prefs[KEY_EXCLUDED_NUMBERS] = settings.excludedNumbers.trim()
+            prefs[KEY_ACTIVE_ENGINE_ID] = settings.activeEngineId
+            prefs[KEY_REGEX_TXN] = settings.customRegexRules.txnIdPattern
+            prefs[KEY_REGEX_AMOUNT] = settings.customRegexRules.amountPattern
+            prefs[KEY_REGEX_BALANCE] = settings.customRegexRules.balancePattern
+            prefs[KEY_REGEX_COUNTERPARTY] = settings.customRegexRules.counterpartyPattern
+            prefs[KEY_REGEX_DATE] = settings.customRegexRules.datePattern
+            prefs[KEY_IS_ENCRYPTED] = settings.isEncryptionEnabled
+            prefs[KEY_ENCRYPTION_KEY] = settings.encryptionKey.trim()
+            prefs[KEY_IS_ENABLED] = settings.isEnabled
+            prefs[KEY_RETENTION_DAYS] = settings.retentionDays
+        }
+    }
+
+    suspend fun generateAndSaveNewKey(): String {
+        val newKey = CryptoManager.generateKeyBase64()
+        context.dataStore.edit { prefs ->
+            prefs[KEY_ENCRYPTION_KEY] = newKey
+        }
+        return newKey
+    }
+
+    suspend fun toggleEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_IS_ENABLED] = enabled
+        }
+    }
+}

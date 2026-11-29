@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="telebirr_blue">#005BAC</color>
+    <color name="telebirr_orange">#F58220</color>
+    <color name="telebirr_dark">#0F172A</color>
+    <color name="status_pending">#F59E0B</color>
+    <color name="status_sent">#10B981</color>
+    <color name="status_failed">#EF4444</color>
+</resources>

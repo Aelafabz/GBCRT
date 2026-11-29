@@ -1,0 +1,21 @@
+
+# Secrets & local config
+.env
+lowbid/.env
+telebirr-forwarder/local.properties
+
+# Python / venv / DBs
+venv/
+lowbid/venv/
+__pycache__/
+*.pyc
+*.db
+
+# Android / Gradle build outputs
+.gradle/
+telebirr-forwarder/.gradle/
+telebirr-forwarder/app/build/
+telebirr-forwarder/build/
+*.iml
+.idea/
+

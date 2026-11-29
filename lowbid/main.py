@@ -1,0 +1,328 @@
+import asyncio
+import logging
+from contextlib import asynccontextmanager
+from fastapi import FastAPI, Depends
+from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.database import engine, get_db
+from app.api import router as auction_router
+from app.telebirr_routes import (
+    router as telebirr_router,
+    TelebirrWebhookPayload,
+    receive_telebirr_sms_webhook
+)
+from app.bot import bot, dp
+from app.worker import start_worker, scheduler
+
+logger = logging.getLogger("main")
+
+POSTGRES_DDL_STATEMENTS = [
+    'CREATE EXTENSION IF NOT EXISTS "pgcrypto"',
+    """
+    DO $$ BEGIN
+        CREATE TYPE auction_status AS ENUM ('active', 'closed', 'cancelled');
+    EXCEPTION
+        WHEN duplicate_object THEN null;
+    END $$;
+    """,
+    """
+    DO $$ BEGIN
+        CREATE TYPE ticket_status AS ENUM ('unused', 'used');
+    EXCEPTION
+        WHEN duplicate_object THEN null;
+    END $$;
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS users (
+        user_id BIGINT PRIMARY KEY,
+        username VARCHAR(255),
+        telebirr_phone VARCHAR(50),
+        telebirr_name VARCHAR(255),
+        is_banned BOOLEAN DEFAULT FALSE,
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS telebirr_phone VARCHAR(50)",
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS telebirr_name VARCHAR(255)",
+    """
+    CREATE TABLE IF NOT EXISTS items (
+        item_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        title VARCHAR(255) NOT NULL,
+        description TEXT,
+        channel_post_id BIGINT,
+        status auction_status DEFAULT 'active',
+        deadline TIMESTAMP WITH TIME ZONE NOT NULL,
+        ticket_price_etb NUMERIC(10, 2) NOT NULL DEFAULT 50.00,
+        winner_user_id BIGINT REFERENCES users(user_id),
+        winning_bid NUMERIC(10, 2),
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
+    "ALTER TABLE items ADD COLUMN IF NOT EXISTS ticket_price_etb NUMERIC(10, 2) NOT NULL DEFAULT 50.00",
+    """
+    CREATE TABLE IF NOT EXISTS tickets (
+        ticket_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        provider VARCHAR(50) NOT NULL DEFAULT 'telebirr',
+        transaction_id VARCHAR(150) UNIQUE NOT NULL,
+        item_id UUID NOT NULL REFERENCES items(item_id) ON DELETE CASCADE,
+        user_id BIGINT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+        amount_etb NUMERIC(10, 2) NOT NULL,
+        status ticket_status DEFAULT 'unused',
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+        paid_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+        used_at TIMESTAMP WITH TIME ZONE
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_tickets_user_item_status ON tickets (user_id, item_id, status)",
+    """
+    CREATE TABLE IF NOT EXISTS bids (
+        bid_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        item_id UUID NOT NULL REFERENCES items(item_id) ON DELETE CASCADE,
+        user_id BIGINT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+        bid_amount NUMERIC(10, 2) NOT NULL CHECK (bid_amount > 0),
+        ticket_id UUID UNIQUE REFERENCES tickets(ticket_id),
+        bid_time TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
+    "ALTER TABLE bids ADD COLUMN IF NOT EXISTS ticket_id UUID UNIQUE REFERENCES tickets(ticket_id)",
+    "CREATE INDEX IF NOT EXISTS idx_bids_item_amount ON bids (item_id, bid_amount)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_unique_user_item_bid ON bids (item_id, user_id, bid_amount)",
+    """
+    CREATE TABLE IF NOT EXISTS telebirr_sms_payments (
+        sms_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        queue_id VARCHAR(100),
+        transaction_id VARCHAR(100) UNIQUE NOT NULL,
+        amount NUMERIC(10, 2) NOT NULL,
+        payer_phone VARCHAR(50),
+        payer_name VARCHAR(255),
+        recipient VARCHAR(255),
+        balance NUMERIC(10, 2),
+        transaction_type VARCHAR(50) DEFAULT 'RECEIVED',
+        raw_body TEXT NOT NULL,
+        matched_status VARCHAR(50) DEFAULT 'unmatched',
+        matched_purgatory_id UUID,
+        received_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_sms_tx_id ON telebirr_sms_payments (transaction_id)",
+    "CREATE INDEX IF NOT EXISTS idx_sms_payer_phone ON telebirr_sms_payments (payer_phone)",
+    """
+    CREATE TABLE IF NOT EXISTS bids_purgatory (
+        purgatory_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        item_id UUID NOT NULL REFERENCES items(item_id) ON DELETE CASCADE,
+        user_id BIGINT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+        telebirr_phone VARCHAR(50) NOT NULL,
+        telebirr_name VARCHAR(255),
+        claimed_tx_id VARCHAR(150),
+        claimed_amount NUMERIC(10, 2) NOT NULL,
+        bid_amount NUMERIC(10, 2) NOT NULL CHECK (bid_amount > 0),
+        status VARCHAR(50) DEFAULT 'pending_match',
+        complaint_at TIMESTAMP WITH TIME ZONE,
+        complaint_notes TEXT,
+        manual_eval_status VARCHAR(50) DEFAULT 'pending',
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_purgatory_status ON bids_purgatory (status)",
+    "CREATE INDEX IF NOT EXISTS idx_purgatory_tx_id ON bids_purgatory (claimed_tx_id)",
+    "CREATE INDEX IF NOT EXISTS idx_purgatory_phone ON bids_purgatory (telebirr_phone)",
+    """
+    CREATE TABLE IF NOT EXISTS bids_hell (
+        hell_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        purgatory_id UUID NOT NULL,
+        item_id UUID NOT NULL REFERENCES items(item_id) ON DELETE CASCADE,
+        user_id BIGINT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+        telebirr_phone VARCHAR(50) NOT NULL,
+        telebirr_name VARCHAR(255),
+        claimed_tx_id VARCHAR(150),
+        claimed_amount NUMERIC(10, 2) NOT NULL,
+        bid_amount NUMERIC(10, 2) NOT NULL,
+        reason VARCHAR(255) DEFAULT 'auction_closed_unconfirmed',
+        moved_to_hell_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+        complaint_deadline TIMESTAMP WITH TIME ZONE NOT NULL,
+        complaint_submitted_at TIMESTAMP WITH TIME ZONE,
+        complaint_notes TEXT,
+        status VARCHAR(50) DEFAULT 'unclaimed'
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_hell_status ON bids_hell (status)",
+    "CREATE INDEX IF NOT EXISTS idx_hell_deadline ON bids_hell (complaint_deadline, status)",
+]
+
+SQLITE_DDL_STATEMENTS = [
+    """
+    CREATE TABLE IF NOT EXISTS users (
+        user_id INTEGER PRIMARY KEY,
+        username TEXT,
+        telebirr_phone TEXT,
+        telebirr_name TEXT,
+        is_banned INTEGER DEFAULT 0,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS items (
+        item_id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        description TEXT,
+        channel_post_id INTEGER,
+        status TEXT DEFAULT 'active',
+        deadline TIMESTAMP NOT NULL,
+        ticket_price_etb NUMERIC DEFAULT 50.00,
+        winner_user_id INTEGER,
+        winning_bid NUMERIC,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS tickets (
+        ticket_id TEXT PRIMARY KEY,
+        provider TEXT NOT NULL DEFAULT 'telebirr',
+        transaction_id TEXT UNIQUE NOT NULL,
+        item_id TEXT NOT NULL,
+        user_id INTEGER NOT NULL,
+        amount_etb NUMERIC NOT NULL,
+        status TEXT DEFAULT 'unused',
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        paid_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        used_at TIMESTAMP
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS bids (
+        bid_id TEXT PRIMARY KEY,
+        item_id TEXT NOT NULL,
+        user_id INTEGER NOT NULL,
+        bid_amount NUMERIC NOT NULL,
+        ticket_id TEXT UNIQUE,
+        bid_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS telebirr_sms_payments (
+        sms_id TEXT PRIMARY KEY,
+        queue_id TEXT,
+        transaction_id TEXT UNIQUE NOT NULL,
+        amount NUMERIC NOT NULL,
+        payer_phone TEXT,
+        payer_name TEXT,
+        recipient TEXT,
+        balance NUMERIC,
+        transaction_type TEXT DEFAULT 'RECEIVED',
+        raw_body TEXT NOT NULL,
+        matched_status TEXT DEFAULT 'unmatched',
+        matched_purgatory_id TEXT,
+        received_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS bids_purgatory (
+        purgatory_id TEXT PRIMARY KEY,
+        item_id TEXT NOT NULL,
+        user_id INTEGER NOT NULL,
+        telebirr_phone TEXT NOT NULL,
+        telebirr_name TEXT,
+        claimed_tx_id TEXT,
+        claimed_amount NUMERIC NOT NULL,
+        bid_amount NUMERIC NOT NULL,
+        status TEXT DEFAULT 'pending_match',
+        complaint_at TIMESTAMP,
+        complaint_notes TEXT,
+        manual_eval_status TEXT DEFAULT 'pending',
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS bids_hell (
+        hell_id TEXT PRIMARY KEY,
+        purgatory_id TEXT NOT NULL,
+        item_id TEXT NOT NULL,
+        user_id INTEGER NOT NULL,
+        telebirr_phone TEXT NOT NULL,
+        telebirr_name TEXT,
+        claimed_tx_id TEXT,
+        claimed_amount NUMERIC NOT NULL,
+        bid_amount NUMERIC NOT NULL,
+        reason TEXT DEFAULT 'auction_closed_unconfirmed',
+        moved_to_hell_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        complaint_deadline TIMESTAMP NOT NULL,
+        complaint_submitted_at TIMESTAMP,
+        complaint_notes TEXT,
+        status TEXT DEFAULT 'unclaimed'
+    )
+    """,
+]
+
+
+async def init_db_schema():
+    """Ensures all auction, Telebirr SMS, and Realm tables exist on startup."""
+    statements = (
+        POSTGRES_DDL_STATEMENTS
+        if engine.dialect.name == "postgresql"
+        else SQLITE_DDL_STATEMENTS
+    )
+    async with engine.begin() as conn:
+        for stmt in statements:
+            await conn.execute(text(stmt))
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    await init_db_schema()
+    start_worker()
+
+    polling_task = None
+    if bot:
+        async def _safe_bot_polling():
+            try:
+                await dp.start_polling(bot, handle_signals=False)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning(f"Telegram bot polling stopped: {exc}")
+
+        polling_task = asyncio.create_task(_safe_bot_polling())
+
+    yield
+
+    if polling_task:
+        polling_task.cancel()
+    if scheduler.running:
+        scheduler.shutdown(wait=False)
+
+
+app = FastAPI(title="Lowest Unique Bid Auction API with Telebirr Forwarder", lifespan=lifespan)
+
+app.include_router(auction_router)
+app.include_router(telebirr_router)
+
+app.mount("/webapp", StaticFiles(directory="webapp", html=True), name="webapp")
+
+
+@app.get("/")
+async def root():
+    return RedirectResponse(url="/dashboard")
+
+
+@app.get("/dashboard")
+async def get_dashboard():
+    return FileResponse("webapp/dashboard.html")
+
+
+@app.post("/api/telebirr-webhook", include_in_schema=False)
+async def telebirr_webhook_legacy_alias(
+    payload: TelebirrWebhookPayload,
+    db: AsyncSession = Depends(get_db)
+):
+    """Compatibility alias for legacy /api/telebirr-webhook URL path."""
+    return await receive_telebirr_sms_webhook(payload=payload, db=db)
+
+
+@app.get("/health")
+async def health():
+    return {"status": "healthy"}
