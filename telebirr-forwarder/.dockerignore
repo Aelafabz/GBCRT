@@ -1,0 +1,3 @@
+# Only mock_server.py is needed inside the container
+*
+!mock_server.py

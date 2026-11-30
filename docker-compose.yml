@@ -1,0 +1,23 @@
+include:
+  - path: lowbid/docker-compose.yml
+
+services:
+  mock-server:
+    profiles: ["mock"]
+    build:
+      context: ./telebirr-forwarder
+      dockerfile: Dockerfile
+    container_name: telebirr_mock_server
+    restart: unless-stopped
+    environment:
+      PORT: 8080
+      MOCK_STATUS: ${MOCK_STATUS:-200}
+      TELEBIRR_ENCRYPTION_KEY: ${TELEBIRR_ENCRYPTION_KEY:-telebirr-secret-encryption-key-2026!}
+    ports:
+      - "${MOCK_SERVER_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 5s
+      retries: 3
