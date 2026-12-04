@@ -1,0 +1,11 @@
+FROM cloudflare/cloudflared:latest AS cf
+
+FROM alpine:3.20
+
+RUN apk add --no-cache ca-certificates curl
+
+COPY --from=cf /usr/local/bin/cloudflared /usr/local/bin/cloudflared
+COPY tunnel-entrypoint.sh /usr/local/bin/tunnel-entrypoint.sh
+RUN chmod +x /usr/local/bin/tunnel-entrypoint.sh
+
+ENTRYPOINT ["/usr/local/bin/tunnel-entrypoint.sh"]

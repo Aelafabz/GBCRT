@@ -1,11 +1,10 @@
-import json
 import logging
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Header, Request
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, condecimal
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -70,6 +69,7 @@ class CustomerComplaintRequest(BaseModel):
 class ChannelConfigRequest(BaseModel):
     channel: str
     production_url: Optional[str] = None
+    public_base_url: Optional[str] = None
     encryption_key: Optional[str] = None
     encryption_enabled: Optional[bool] = None
 
@@ -178,8 +178,6 @@ async def receive_telebirr_sms_webhook(
             }
         )
 
-        CHANNEL_STATE["stats"]["sms_received"] += 1
-
         # Run comparison engine immediately to check if any bid in Purgatory is waiting!
         promotion = await reconcile_sms_with_purgatory(
             db=db,
@@ -188,9 +186,6 @@ async def receive_telebirr_sms_webhook(
             payer_phone=payer_phone,
             payer_name=payer_name
         )
-
-        if promotion:
-            CHANNEL_STATE["stats"]["matched_count"] += 1
 
     return {
         "status": "success",
@@ -672,7 +667,8 @@ async def update_channel_config(payload: ChannelConfigRequest):
         channel=payload.channel,
         production_url=payload.production_url,
         encryption_key=payload.encryption_key,
-        encryption_enabled=payload.encryption_enabled
+        encryption_enabled=payload.encryption_enabled,
+        public_base_url=payload.public_base_url,
     )
     return {
         "status": "success",

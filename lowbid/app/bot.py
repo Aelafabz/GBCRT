@@ -5,7 +5,7 @@ from aiogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton, W
 from sqlalchemy import text
 
 from app.database import AsyncSessionLocal
-from app.config import BOT_TOKEN, BOT_USERNAME, CHANNEL_ID, WEBAPP_URL, ADMIN_IDS
+from app.config import BOT_TOKEN, BOT_USERNAME, CHANNEL_ID, ADMIN_IDS, get_webapp_url
 
 bot = Bot(token=BOT_TOKEN) if BOT_TOKEN else None
 dp = Dispatcher()
@@ -93,7 +93,7 @@ async def handle_deep_link(message: Message, command: CommandObject):
         await message.answer("This auction is closed or no longer available.")
         return
 
-    target_webapp_url = f"{WEBAPP_URL}?item_id={item_id}"
+    target_webapp_url = f"{get_webapp_url()}?item_id={item_id}"
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(
             text=f"Bid on {item['title']} ({item['ticket_price_etb']:.2f} ETB)",

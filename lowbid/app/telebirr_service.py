@@ -3,15 +3,17 @@ import hashlib
 import json
 import socket
 import logging
-from datetime import datetime, timezone
 from decimal import Decimal
-from typing import Optional, Tuple
-from uuid import UUID
+from typing import Optional
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import BOT_TOKEN, TELEBIRR_ENCRYPTION_KEY
+from app.config import (
+    TELEBIRR_ENCRYPTION_KEY,
+    get_public_base_url,
+    set_runtime_public_urls,
+)
 from app.bot import bot
 
 try:
@@ -24,7 +26,7 @@ logger = logging.getLogger("telebirr_service")
 
 DEFAULT_ENCRYPTION_KEY = TELEBIRR_ENCRYPTION_KEY
 
-# In-memory channel status and stats
+# In-memory channel status
 CHANNEL_STATE = {
     "active_channel": "local_network",  # 'local_network', 'emulator', 'production'
     "custom_production_url": "",
@@ -32,12 +34,6 @@ CHANNEL_STATE = {
     "encryption_key": DEFAULT_ENCRYPTION_KEY,
     "last_phone_contact": None,
     "last_phone_device": None,
-    "stats": {
-        "sms_received": 0,
-        "matched_count": 0,
-        "purgatory_active": 0,
-        "hell_active": 0
-    }
 }
 
 
@@ -70,7 +66,15 @@ def get_channel_info() -> dict:
         },
         "production": {
             "name": "Production Server / Public Domain",
-            "url": CHANNEL_STATE["custom_production_url"] or f"https://yourdomain.com/api/telebirr/webhook",
+            "url": (
+                CHANNEL_STATE["custom_production_url"]
+                or (
+                    f"{get_public_base_url()}/api/telebirr/webhook"
+                    if get_public_base_url().startswith("https://")
+                    and "your-domain.com" not in get_public_base_url()
+                    else "https://yourdomain.com/api/telebirr/webhook"
+                )
+            ),
             "description": "For public cloud deployments using domain or reverse proxy."
         }
     }
@@ -88,11 +92,21 @@ def get_channel_info() -> dict:
     }
 
 
-def set_channel_config(channel: str, production_url: str = None, encryption_key: str = None, encryption_enabled: bool = None):
+def set_channel_config(
+    channel: str,
+    production_url: str = None,
+    encryption_key: str = None,
+    encryption_enabled: bool = None,
+    public_base_url: str = None,
+):
     if channel in ("local_network", "emulator", "production"):
         CHANNEL_STATE["active_channel"] = channel
     if production_url is not None:
         CHANNEL_STATE["custom_production_url"] = production_url.strip()
+        if not public_base_url and production_url.strip().endswith("/api/telebirr/webhook"):
+            public_base_url = production_url.strip()[: -len("/api/telebirr/webhook")]
+    if public_base_url:
+        set_runtime_public_urls(public_base_url=public_base_url)
     if encryption_key is not None:
         CHANNEL_STATE["encryption_key"] = encryption_key.strip()
     if encryption_enabled is not None:

@@ -3,11 +3,12 @@ import os
 import uuid
 import base64
 import json
-import hashlib
 from datetime import datetime, timezone, timedelta
 from decimal import Decimal
 
 # Set test environment
+if os.path.exists("test_realms.db"):
+    os.remove("test_realms.db")
 os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///test_realms.db"
 os.environ["BOT_TOKEN"] = ""
 
@@ -22,7 +23,6 @@ app.database.AsyncSessionLocal = async_sessionmaker(app.database.engine, expire_
 from app.database import AsyncSessionLocal
 from app.telebirr_service import (
     reconcile_sms_with_purgatory,
-    promote_purgatory_to_heaven,
     derive_aes_key,
     decrypt_envelope,
     DEFAULT_ENCRYPTION_KEY
@@ -359,4 +359,8 @@ async def run_tests():
 
 
 if __name__ == "__main__":
-    asyncio.run(run_tests())
+    try:
+        asyncio.run(run_tests())
+    finally:
+        if os.path.exists("test_realms.db"):
+            os.remove("test_realms.db")

@@ -1,5 +1,4 @@
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
-from sqlalchemy.orm import DeclarativeBase
 from app.config import DATABASE_URL
 
 if DATABASE_URL.startswith("sqlite"):
@@ -17,9 +16,6 @@ AsyncSessionLocal = async_sessionmaker(
     expire_on_commit=False,
     class_=AsyncSession
 )
-
-class Base(DeclarativeBase):
-    pass
 
 async def get_db():
     async with AsyncSessionLocal() as session:

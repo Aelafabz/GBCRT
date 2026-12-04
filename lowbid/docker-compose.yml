@@ -42,6 +42,8 @@ services:
     env_file:
       - path: .env
         required: false
+    volumes:
+      - ./.env:/code/.env:ro
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db:5432/${POSTGRES_DB:-lub_auction}
       REDIS_URL: redis://redis:6379/0
@@ -58,6 +60,22 @@ services:
       timeout: 5s
       start_period: 15s
       retries: 3
+
+  cloudflared:
+    build:
+      context: .
+      dockerfile: Dockerfile.tunnel
+    container_name: lub_cloudflared
+    restart: unless-stopped
+    environment:
+      TUNNEL_TARGET: http://app:8000
+      APP_INTERNAL_URL: http://app:8000
+      ENV_FILE: /config/.env
+    volumes:
+      - ./.env:/config/.env
+    depends_on:
+      app:
+        condition: service_healthy
 
 volumes:
   pgdata:
