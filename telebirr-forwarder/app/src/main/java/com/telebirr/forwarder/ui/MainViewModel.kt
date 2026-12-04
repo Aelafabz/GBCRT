@@ -4,22 +4,31 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.gson.Gson
+import com.telebirr.forwarder.data.crypto.SecurityUtils
 import com.telebirr.forwarder.data.engine.CustomRegexRules
 import com.telebirr.forwarder.data.engine.EngineRegistry
 import com.telebirr.forwarder.data.engine.SmsInput
 import com.telebirr.forwarder.data.local.AppDatabase
 import com.telebirr.forwarder.data.local.ForwarderSettings
 import com.telebirr.forwarder.data.local.PreferencesManager
+import com.telebirr.forwarder.data.model.ComplaintItem
 import com.telebirr.forwarder.data.model.ParsedTransaction
 import com.telebirr.forwarder.data.model.QueueStatus
 import com.telebirr.forwarder.data.model.QueuedMessageEntity
 import com.telebirr.forwarder.data.network.SendResult
 import com.telebirr.forwarder.data.network.WebhookSender
+import com.telebirr.forwarder.service.AppRuntimeState
+import com.telebirr.forwarder.service.ForwarderForegroundService
+import com.telebirr.forwarder.service.HostAlarmManager
+import com.telebirr.forwarder.service.HostHealthState
+import com.telebirr.forwarder.service.PrivateChannelSyncService
+import com.telebirr.forwarder.service.UrlSyncResult
 import com.telebirr.forwarder.worker.WorkScheduler
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -42,12 +51,21 @@ data class QueueStatistics(
     val lastDispatchedTime: Long? = null
 )
 
+data class ComplaintsUiState(
+    val isLoading: Boolean = false,
+    val complaints: List<ComplaintItem> = emptyList(),
+    val openCount: Int = 0,
+    val error: String? = null,
+    val actionMessage: String? = null
+)
+
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val db = AppDatabase.getDatabase(application)
     private val dao = db.queuedMessageDao()
     private val prefs = PreferencesManager(application)
     private val webhookSender = WebhookSender()
+    private val channelSync = PrivateChannelSyncService()
     private val networkMonitor = NetworkMonitor(application)
     private val gson = Gson()
 
@@ -89,6 +107,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val isOnline: StateFlow<Boolean> = networkMonitor.isOnline
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
 
+    val hostHealth: StateFlow<HostHealthState> = AppRuntimeState.hostHealth
+
     val statistics: StateFlow<QueueStatistics> = allMessages.map { list ->
         val total = list.size
         val sent = list.count { it.status == QueueStatus.SENT }
@@ -110,8 +130,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (parsed.amount != null) {
                         sumEtb += parsed.amount
                     }
-                } catch (e: Exception) {
-                    // Ignore parsing error for stats calculation
+                } catch (_: Exception) {
                 }
             }
         }
@@ -130,21 +149,173 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _testState = MutableStateFlow<TestConnectionState>(TestConnectionState.Idle)
     val testState: StateFlow<TestConnectionState> = _testState.asStateFlow()
 
+    private val _complaintsState = MutableStateFlow(ComplaintsUiState())
+    val complaintsState: StateFlow<ComplaintsUiState> = _complaintsState.asStateFlow()
+
+    private val _isLocked = MutableStateFlow(false)
+    val isLocked: StateFlow<Boolean> = _isLocked.asStateFlow()
+
+    private val _lockError = MutableStateFlow<String?>(null)
+    val lockError: StateFlow<String?> = _lockError.asStateFlow()
+
+    private val _urlSyncStatus = MutableStateFlow<String?>(null)
+    val urlSyncStatus: StateFlow<String?> = _urlSyncStatus.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            val initial = prefs.settingsFlow.first()
+            if (initial.isLockEnabled && initial.passwordHash.isNotBlank()) {
+                _isLocked.value = true
+            }
+        }
+        refreshComplaints()
+    }
+
+    fun onAppBackgrounded() {
+        val current = settings.value
+        if (current.isLockEnabled && current.passwordHash.isNotBlank() && current.autoLockOnBackground) {
+            _isLocked.value = true
+            _lockError.value = null
+        }
+    }
+
+    fun lockNow() {
+        val current = settings.value
+        if (current.isLockEnabled && current.passwordHash.isNotBlank()) {
+            _isLocked.value = true
+            _lockError.value = null
+        }
+    }
+
+    fun unlockWithPassword(password: String) {
+        val current = settings.value
+        if (!current.isLockEnabled || current.passwordHash.isBlank()) {
+            _isLocked.value = false
+            _lockError.value = null
+            return
+        }
+        if (SecurityUtils.verifyPassword(password, current.passwordSalt, current.passwordHash)) {
+            _isLocked.value = false
+            _lockError.value = null
+        } else {
+            _lockError.value = "Incorrect password. Please try again."
+        }
+    }
+
+    fun setAppPassword(password: String, enableLock: Boolean) {
+        viewModelScope.launch {
+            prefs.setAppPassword(password, enableLock)
+        }
+    }
+
+    fun setLockEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefs.setLockEnabled(enabled)
+            if (!enabled) {
+                _isLocked.value = false
+            }
+        }
+    }
+
+    fun silenceHostAlarm() {
+        HostAlarmManager.silenceAlarm(getApplication())
+    }
+
+    fun syncUrlFromPrivateChannel(settingsOverride: ForwarderSettings? = null) {
+        viewModelScope.launch {
+            _urlSyncStatus.value = "Checking private channel for updated server URL..."
+            val targetSettings = settingsOverride ?: prefs.getSettings()
+            when (val res = channelSync.syncWebhookUrl(targetSettings, prefs)) {
+                is UrlSyncResult.Updated -> {
+                    _urlSyncStatus.value = "Updated URL (${res.source}): ${res.newWebhookUrl}"
+                    HostAlarmManager.silenceAlarm(getApplication())
+                    triggerSync()
+                }
+                is UrlSyncResult.Unchanged -> {
+                    _urlSyncStatus.value = "URL already up to date: ${res.currentUrl}"
+                }
+                is UrlSyncResult.NotConfigured -> {
+                    _urlSyncStatus.value = res.reason
+                }
+                is UrlSyncResult.Error -> {
+                    _urlSyncStatus.value = "URL sync error: ${res.message}"
+                }
+            }
+        }
+    }
+
+    fun refreshComplaints(status: String = "all") {
+        viewModelScope.launch {
+            _complaintsState.value = _complaintsState.value.copy(isLoading = true, error = null)
+            val currentSettings = prefs.getSettings()
+            val res = webhookSender.fetchComplaints(currentSettings, status)
+            res.onSuccess { resp ->
+                _complaintsState.value = _complaintsState.value.copy(
+                    isLoading = false,
+                    complaints = resp.complaints,
+                    openCount = resp.openCount,
+                    error = null
+                )
+            }.onFailure { err ->
+                _complaintsState.value = _complaintsState.value.copy(
+                    isLoading = false,
+                    error = err.localizedMessage ?: "Failed to load complaints"
+                )
+            }
+        }
+    }
+
+    fun resolveComplaint(
+        complaintId: String,
+        action: String,
+        transactionId: String?,
+        resolutionNotes: String?
+    ) {
+        viewModelScope.launch {
+            _complaintsState.value = _complaintsState.value.copy(isLoading = true, actionMessage = null, error = null)
+            val currentSettings = prefs.getSettings()
+            val res = webhookSender.resolveComplaint(
+                settings = currentSettings,
+                complaintId = complaintId,
+                action = action,
+                transactionId = transactionId,
+                resolutionNotes = resolutionNotes
+            )
+            res.onSuccess { resp ->
+                _complaintsState.value = _complaintsState.value.copy(
+                    isLoading = false,
+                    actionMessage = resp.message
+                )
+                refreshComplaints()
+            }.onFailure { err ->
+                _complaintsState.value = _complaintsState.value.copy(
+                    isLoading = false,
+                    error = err.localizedMessage ?: "Failed to resolve complaint"
+                )
+            }
+        }
+    }
+
+    fun clearComplaintActionMessage() {
+        _complaintsState.value = _complaintsState.value.copy(actionMessage = null)
+    }
+
     fun triggerSync() {
         WorkScheduler.enqueueImmediate(getApplication())
+        ForwarderForegroundService.triggerImmediateSync(getApplication())
     }
 
     fun retryAllFailed() {
         viewModelScope.launch {
             dao.retryAllFailed()
-            WorkScheduler.enqueueImmediate(getApplication())
+            triggerSync()
         }
     }
 
     fun retryMessage(id: String) {
         viewModelScope.launch {
             dao.retryMessage(id)
-            WorkScheduler.enqueueImmediate(getApplication())
+            triggerSync()
         }
     }
 
@@ -176,7 +347,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             prefs.toggleEnabled(enabled)
             if (enabled) {
-                WorkScheduler.enqueueImmediate(getApplication())
+                triggerSync()
             }
         }
     }
@@ -186,11 +357,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _testState.value = TestConnectionState.Testing
             when (val result = webhookSender.testConnection(settingsToTest)) {
                 is SendResult.Success -> {
+                    HostAlarmManager.silenceAlarm(getApplication())
+                    AppRuntimeState.markServerReachable()
                     _testState.value = TestConnectionState.Success(
                         "Success! Server responded with HTTP ${result.httpCode}"
                     )
                 }
                 is SendResult.ServerError -> {
+                    if (WebhookSender.isHostUnreachableResult(result) && settingsToTest.isHostAlarmEnabled) {
+                        HostAlarmManager.triggerAlarm(getApplication(), result.message)
+                    }
                     _testState.value = TestConnectionState.Error(
                         "Server error (${result.httpCode}): ${result.message}"
                     )
@@ -201,6 +377,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 is SendResult.NetworkError -> {
+                    if (settingsToTest.isHostAlarmEnabled) {
+                        HostAlarmManager.triggerAlarm(getApplication(), result.message)
+                    }
                     _testState.value = TestConnectionState.Error(
                         "Connection failed: ${result.message}"
                     )
@@ -233,7 +412,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
 
             dao.insert(entity)
-            WorkScheduler.enqueueImmediate(getApplication())
+            triggerSync()
         }
     }
 }

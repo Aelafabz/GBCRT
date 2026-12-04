@@ -8,6 +8,9 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import engine, get_db
+from app.config import UPLOAD_DIR, get_public_base_url, PRIVATE_URL_CHANNEL_ID
+from app.activity_service import record_server_startup, record_server_shutdown
+from app.telebirr_service import broadcast_url_to_private_channel
 from app.api import router as auction_router
 from app.telebirr_routes import (
     router as telebirr_router,
@@ -62,6 +65,7 @@ POSTGRES_DDL_STATEMENTS = [
     )
     """,
     "ALTER TABLE items ADD COLUMN IF NOT EXISTS ticket_price_etb NUMERIC(10, 2) NOT NULL DEFAULT 50.00",
+    "ALTER TABLE items ADD COLUMN IF NOT EXISTS image_url TEXT",
     """
     CREATE TABLE IF NOT EXISTS tickets (
         ticket_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -124,12 +128,15 @@ POSTGRES_DDL_STATEMENTS = [
         complaint_at TIMESTAMP WITH TIME ZONE,
         complaint_notes TEXT,
         manual_eval_status VARCHAR(50) DEFAULT 'pending',
+        idempotency_key VARCHAR(100),
         created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
     )
     """,
+    "ALTER TABLE bids_purgatory ADD COLUMN IF NOT EXISTS idempotency_key VARCHAR(100)",
     "CREATE INDEX IF NOT EXISTS idx_purgatory_status ON bids_purgatory (status)",
     "CREATE INDEX IF NOT EXISTS idx_purgatory_tx_id ON bids_purgatory (claimed_tx_id)",
     "CREATE INDEX IF NOT EXISTS idx_purgatory_phone ON bids_purgatory (telebirr_phone)",
+    "CREATE INDEX IF NOT EXISTS idx_purgatory_idempotency ON bids_purgatory (user_id, idempotency_key)",
     """
     CREATE TABLE IF NOT EXISTS bids_hell (
         hell_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -151,6 +158,50 @@ POSTGRES_DDL_STATEMENTS = [
     """,
     "CREATE INDEX IF NOT EXISTS idx_hell_status ON bids_hell (status)",
     "CREATE INDEX IF NOT EXISTS idx_hell_deadline ON bids_hell (complaint_deadline, status)",
+    """
+    CREATE TABLE IF NOT EXISTS complaints (
+        complaint_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        user_id BIGINT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+        purgatory_id UUID,
+        hell_id UUID,
+        item_id UUID,
+        telebirr_phone VARCHAR(50) NOT NULL,
+        telebirr_name VARCHAR(255),
+        claimed_tx_id VARCHAR(150),
+        claimed_amount NUMERIC(10, 2),
+        bid_amount NUMERIC(10, 2),
+        notes TEXT NOT NULL,
+        status VARCHAR(50) DEFAULT 'open',
+        resolution_notes TEXT,
+        resolved_by VARCHAR(100),
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+        resolved_at TIMESTAMP WITH TIME ZONE
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_complaints_status ON complaints (status, created_at DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_complaints_user ON complaints (user_id)",
+    """
+    CREATE TABLE IF NOT EXISTS activity_logs (
+        log_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        event_type VARCHAR(80) NOT NULL,
+        actor VARCHAR(120) DEFAULT 'system',
+        summary TEXT NOT NULL,
+        details TEXT,
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_activity_created ON activity_logs (created_at DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_activity_type ON activity_logs (event_type)",
+    """
+    CREATE TABLE IF NOT EXISTS server_sessions (
+        session_id VARCHAR(100) PRIMARY KEY,
+        started_at TIMESTAMP WITH TIME ZONE NOT NULL,
+        last_heartbeat_at TIMESTAMP WITH TIME ZONE NOT NULL,
+        stopped_at TIMESTAMP WITH TIME ZONE,
+        downtime_seconds INTEGER DEFAULT 0,
+        status VARCHAR(50) DEFAULT 'running'
+    )
+    """,
 ]
 
 SQLITE_DDL_STATEMENTS = [
@@ -169,6 +220,7 @@ SQLITE_DDL_STATEMENTS = [
         item_id TEXT PRIMARY KEY,
         title TEXT NOT NULL,
         description TEXT,
+        image_url TEXT,
         channel_post_id INTEGER,
         status TEXT DEFAULT 'active',
         deadline TIMESTAMP NOT NULL,
@@ -234,6 +286,7 @@ SQLITE_DDL_STATEMENTS = [
         complaint_at TIMESTAMP,
         complaint_notes TEXT,
         manual_eval_status TEXT DEFAULT 'pending',
+        idempotency_key TEXT,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     )
     """,
@@ -256,6 +309,46 @@ SQLITE_DDL_STATEMENTS = [
         status TEXT DEFAULT 'unclaimed'
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS complaints (
+        complaint_id TEXT PRIMARY KEY,
+        user_id INTEGER NOT NULL,
+        purgatory_id TEXT,
+        hell_id TEXT,
+        item_id TEXT,
+        telebirr_phone TEXT NOT NULL,
+        telebirr_name TEXT,
+        claimed_tx_id TEXT,
+        claimed_amount NUMERIC,
+        bid_amount NUMERIC,
+        notes TEXT NOT NULL,
+        status TEXT DEFAULT 'open',
+        resolution_notes TEXT,
+        resolved_by TEXT,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        resolved_at TIMESTAMP
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS activity_logs (
+        log_id TEXT PRIMARY KEY,
+        event_type TEXT NOT NULL,
+        actor TEXT DEFAULT 'system',
+        summary TEXT NOT NULL,
+        details TEXT,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS server_sessions (
+        session_id TEXT PRIMARY KEY,
+        started_at TIMESTAMP NOT NULL,
+        last_heartbeat_at TIMESTAMP NOT NULL,
+        stopped_at TIMESTAMP,
+        downtime_seconds INTEGER DEFAULT 0,
+        status TEXT DEFAULT 'running'
+    )
+    """,
 ]
 
 
@@ -274,7 +367,18 @@ async def init_db_schema():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_db_schema()
+    await record_server_startup()
     start_worker()
+
+    base_url = get_public_base_url()
+    if PRIVATE_URL_CHANNEL_ID and base_url.startswith("https://") and "your-domain.com" not in base_url:
+        try:
+            await broadcast_url_to_private_channel(
+                public_base_url=base_url,
+                webhook_url=f"{base_url}/api/telebirr/webhook",
+            )
+        except Exception as exc:
+            logger.warning(f"Startup private URL broadcast skipped: {exc}")
 
     polling_task = None
     if bot:
@@ -294,6 +398,7 @@ async def lifespan(app: FastAPI):
         polling_task.cancel()
     if scheduler.running:
         scheduler.shutdown(wait=False)
+    await record_server_shutdown()
 
 
 app = FastAPI(title="Lowest Unique Bid Auction API with Telebirr Forwarder", lifespan=lifespan)
@@ -302,6 +407,7 @@ app.include_router(auction_router)
 app.include_router(telebirr_router)
 
 app.mount("/webapp", StaticFiles(directory="webapp", html=True), name="webapp")
+app.mount("/uploads", StaticFiles(directory=UPLOAD_DIR), name="uploads")
 
 
 @app.get("/")

@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.telebirr.forwarder.data.crypto.CryptoManager
+import com.telebirr.forwarder.data.crypto.SecurityUtils
 import com.telebirr.forwarder.data.engine.CustomRegexRules
 import com.telebirr.forwarder.data.engine.EngineRegistry
 import kotlinx.coroutines.flow.Flow
@@ -27,7 +28,18 @@ data class ForwarderSettings(
     val isEncryptionEnabled: Boolean,
     val encryptionKey: String,
     val isEnabled: Boolean,
-    val retentionDays: Int
+    val retentionDays: Int,
+    // Alarm & Private URL Channel Sync (f.2, f.3)
+    val isHostAlarmEnabled: Boolean = true,
+    val isAutoUrlSyncEnabled: Boolean = true,
+    val privateChannelBotToken: String = "",
+    val privateChannelId: String = "",
+    val privateFeedUrl: String = "",
+    // App Password Lock (f.4)
+    val isLockEnabled: Boolean = false,
+    val autoLockOnBackground: Boolean = true,
+    val passwordHash: String = "",
+    val passwordSalt: String = ""
 )
 
 class PreferencesManager(private val context: Context) {
@@ -53,6 +65,17 @@ class PreferencesManager(private val context: Context) {
         val KEY_IS_ENABLED = booleanPreferencesKey("is_enabled")
         val KEY_RETENTION_DAYS = intPreferencesKey("retention_days")
 
+        val KEY_HOST_ALARM_ENABLED = booleanPreferencesKey("host_alarm_enabled")
+        val KEY_AUTO_URL_SYNC_ENABLED = booleanPreferencesKey("auto_url_sync_enabled")
+        val KEY_PRIVATE_CHANNEL_BOT_TOKEN = stringPreferencesKey("private_channel_bot_token")
+        val KEY_PRIVATE_CHANNEL_ID = stringPreferencesKey("private_channel_id")
+        val KEY_PRIVATE_FEED_URL = stringPreferencesKey("private_feed_url")
+
+        val KEY_LOCK_ENABLED = booleanPreferencesKey("lock_enabled")
+        val KEY_AUTO_LOCK_BG = booleanPreferencesKey("auto_lock_on_background")
+        val KEY_PASSWORD_HASH = stringPreferencesKey("password_hash")
+        val KEY_PASSWORD_SALT = stringPreferencesKey("password_salt")
+
         const val DEFAULT_WEBHOOK_URL = "http://10.0.2.2:8000/api/telebirr/webhook"
         const val DEFAULT_INCLUDED = "telebirr, 127"
         const val DEFAULT_EXCLUDED = ""
@@ -68,7 +91,6 @@ class PreferencesManager(private val context: Context) {
             datePattern = prefs[KEY_REGEX_DATE] ?: defaultRules.datePattern
         )
 
-        // Generate default key if absent
         val storedKey = prefs[KEY_ENCRYPTION_KEY] ?: "telebirr-secret-encryption-key-2026!"
 
         ForwarderSettings(
@@ -83,7 +105,16 @@ class PreferencesManager(private val context: Context) {
             isEncryptionEnabled = prefs[KEY_IS_ENCRYPTED] ?: true,
             encryptionKey = storedKey,
             isEnabled = prefs[KEY_IS_ENABLED] ?: true,
-            retentionDays = prefs[KEY_RETENTION_DAYS] ?: 7
+            retentionDays = prefs[KEY_RETENTION_DAYS] ?: 7,
+            isHostAlarmEnabled = prefs[KEY_HOST_ALARM_ENABLED] ?: true,
+            isAutoUrlSyncEnabled = prefs[KEY_AUTO_URL_SYNC_ENABLED] ?: true,
+            privateChannelBotToken = prefs[KEY_PRIVATE_CHANNEL_BOT_TOKEN] ?: "",
+            privateChannelId = prefs[KEY_PRIVATE_CHANNEL_ID] ?: "",
+            privateFeedUrl = prefs[KEY_PRIVATE_FEED_URL] ?: "",
+            isLockEnabled = prefs[KEY_LOCK_ENABLED] ?: false,
+            autoLockOnBackground = prefs[KEY_AUTO_LOCK_BG] ?: true,
+            passwordHash = prefs[KEY_PASSWORD_HASH] ?: "",
+            passwordSalt = prefs[KEY_PASSWORD_SALT] ?: ""
         )
     }
 
@@ -107,6 +138,35 @@ class PreferencesManager(private val context: Context) {
             prefs[KEY_ENCRYPTION_KEY] = settings.encryptionKey.trim()
             prefs[KEY_IS_ENABLED] = settings.isEnabled
             prefs[KEY_RETENTION_DAYS] = settings.retentionDays
+            prefs[KEY_HOST_ALARM_ENABLED] = settings.isHostAlarmEnabled
+            prefs[KEY_AUTO_URL_SYNC_ENABLED] = settings.isAutoUrlSyncEnabled
+            prefs[KEY_PRIVATE_CHANNEL_BOT_TOKEN] = settings.privateChannelBotToken.trim()
+            prefs[KEY_PRIVATE_CHANNEL_ID] = settings.privateChannelId.trim()
+            prefs[KEY_PRIVATE_FEED_URL] = settings.privateFeedUrl.trim()
+            prefs[KEY_LOCK_ENABLED] = settings.isLockEnabled
+            prefs[KEY_AUTO_LOCK_BG] = settings.autoLockOnBackground
+        }
+    }
+
+    suspend fun updateWebhookUrl(newUrl: String) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_WEBHOOK_URL] = newUrl.trim()
+        }
+    }
+
+    suspend fun setAppPassword(newPassword: String, enableLock: Boolean = true) {
+        val salt = SecurityUtils.generateSalt()
+        val hash = SecurityUtils.hashPassword(newPassword, salt)
+        context.dataStore.edit { prefs ->
+            prefs[KEY_PASSWORD_SALT] = salt
+            prefs[KEY_PASSWORD_HASH] = hash
+            prefs[KEY_LOCK_ENABLED] = enableLock
+        }
+    }
+
+    suspend fun setLockEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_LOCK_ENABLED] = enabled
         }
     }
 

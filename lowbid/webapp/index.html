@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Place Lowest Unique Bid - Telebirr Direct</title>
+  <title>Gibi Chereta - Place Lowest Unique Bid</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
   <style>
@@ -13,9 +13,9 @@
       --card-border: #334155;
       --primary: #005bac;
       --secondary: #f58220;
-      --purgatory: #f59e0b;
-      --heaven: #10b981;
-      --hell: #ef4444;
+      --pending: #f59e0b;
+      --confirmed: #10b981;
+      --danger: #ef4444;
       --text: #f8fafc;
       --text-muted: #94a3b8;
     }
@@ -24,24 +24,77 @@
       font-family: 'Inter', -apple-system, sans-serif;
       background-color: var(--tg-theme-bg-color, var(--bg));
       color: var(--tg-theme-text-color, var(--text));
-      padding: 16px;
+      padding: 14px;
       line-height: 1.5;
     }
     .card {
       background: var(--tg-theme-secondary-bg-color, var(--card-bg));
-      padding: 18px;
+      padding: 16px;
       border-radius: 12px;
       border: 1px solid var(--card-border);
       box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
-      margin-bottom: 16px;
+      margin-bottom: 14px;
     }
-    h2 { font-size: 20px; font-weight: 800; margin-bottom: 4px; }
+    h2 { font-size: 19px; font-weight: 800; margin-bottom: 4px; }
+    h3 { font-size: 15px; font-weight: 700; margin-bottom: 8px; }
+    .nav-tabs {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      margin-bottom: 14px;
+      background: #111c2e;
+      padding: 5px;
+      border-radius: 10px;
+      border: 1px solid var(--card-border);
+    }
+    .nav-tab {
+      background: transparent;
+      color: var(--text-muted);
+      border: none;
+      padding: 10px 6px;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      margin: 0;
+    }
+    .nav-tab.active {
+      background: var(--primary);
+      color: #fff;
+    }
+    .profile-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      padding: 12px 14px;
+      border-radius: 10px;
+      background: #111c2e;
+      border: 1px solid #28374d;
+      margin-bottom: 14px;
+    }
+    .profile-bar .btn-inline {
+      width: auto;
+      padding: 7px 12px;
+      margin: 0;
+      font-size: 12px;
+      background: var(--secondary);
+    }
+    .item-image {
+      width: 100%;
+      max-height: 180px;
+      object-fit: cover;
+      border-radius: 8px;
+      margin-bottom: 10px;
+      border: 1px solid var(--card-border);
+      display: none;
+    }
     .account-box {
       background: #111c2e;
       border: 1px solid #28374d;
       border-radius: 8px;
       padding: 12px;
-      margin: 12px 0;
+      margin: 10px 0;
       font-size: 13px;
     }
     .account-number {
@@ -54,148 +107,227 @@
     }
     label {
       display: block;
-      font-size: 13px;
+      font-size: 12px;
       font-weight: 600;
       color: var(--text-muted);
       margin-top: 10px;
       margin-bottom: 4px;
     }
-    input[type="text"], input[type="number"], textarea {
+    input[type="text"], input[type="number"], select, textarea {
       width: 100%;
-      padding: 12px;
+      padding: 11px 12px;
       border-radius: 8px;
       border: 1px solid #3b4d61;
-      font-size: 15px;
+      font-size: 14px;
       background: #0e1626;
       color: #fff;
       font-family: inherit;
     }
     button {
       width: 100%;
-      padding: 14px;
+      padding: 13px;
       background-color: var(--primary);
       color: #fff;
       border: none;
       border-radius: 8px;
-      font-size: 15px;
+      font-size: 14px;
       font-weight: 700;
       cursor: pointer;
       margin-top: 12px;
       transition: opacity 0.2s;
     }
-    button:hover { opacity: 0.9; }
+    button:hover:not(:disabled) { opacity: 0.9; }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
     .btn-secondary { background-color: var(--secondary); }
-    .btn-danger { background-color: var(--hell); }
-    
-    /* Realm Status Card */
-    .realm-card {
-      padding: 16px;
-      border-radius: 10px;
-      margin-top: 14px;
-      display: none;
-    }
-    .realm-purgatory {
-      background: rgba(245, 158, 11, 0.15);
-      border: 1px solid var(--purgatory);
-    }
-    .realm-heaven {
-      background: rgba(16, 185, 129, 0.15);
-      border: 1px solid var(--heaven);
-    }
-    .realm-hell {
-      background: rgba(239, 68, 68, 0.15);
-      border: 1px solid var(--hell);
-    }
-    .realm-title {
-      font-size: 16px;
-      font-weight: 800;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      margin-bottom: 6px;
-    }
+    .btn-ghost { background-color: #334155; }
     .badge {
       display: inline-block;
-      padding: 3px 8px;
+      padding: 3px 9px;
       border-radius: 999px;
       font-size: 11px;
       font-weight: 700;
     }
-    .timer-text {
-      font-family: 'JetBrains Mono', monospace;
-      font-weight: 600;
-      color: #cbd5e1;
+    .badge-confirmed { background: rgba(16, 185, 129, 0.2); color: var(--confirmed); }
+    .badge-pending { background: rgba(245, 158, 11, 0.2); color: var(--pending); }
+    .badge-danger { background: rgba(239, 68, 68, 0.2); color: var(--danger); }
+    .status-banner {
+      padding: 12px 14px;
+      border-radius: 10px;
+      margin-top: 12px;
       font-size: 13px;
+      display: none;
+    }
+    .banner-success { background: rgba(16, 185, 129, 0.15); border: 1px solid var(--confirmed); color: #d1fae5; }
+    .banner-pending { background: rgba(245, 158, 11, 0.15); border: 1px solid var(--pending); color: #fef3c7; }
+    .banner-error { background: rgba(239, 68, 68, 0.15); border: 1px solid var(--danger); color: #fee2e2; }
+    .bid-row {
+      background: #111c2e;
+      border: 1px solid #28374d;
+      border-radius: 10px;
+      padding: 12px;
+      margin-bottom: 10px;
+    }
+    .bid-row-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .hint {
+      font-size: 11px;
+      color: var(--text-muted);
       margin-top: 4px;
     }
   </style>
 </head>
 <body>
 
-  <!-- Item Header Card -->
-  <div class="card">
-    <h2 id="item-title">Loading Auction...</h2>
-    <p id="item-deadline" style="font-size: 13px; color: var(--text-muted);"></p>
-    <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 10px;">
-      <span style="font-size: 13px; color: var(--text-muted);">Required Bid Ticket Fee:</span>
-      <span id="ticket-price-badge" class="badge" style="background: rgba(16, 185, 129, 0.2); color: var(--heaven); font-size: 14px;">50.00 ETB</span>
+  <!-- Registered Profile Bar -->
+  <div class="profile-bar">
+    <div id="profile-summary" style="font-size: 12px;">
+      <div style="font-weight: 700; color: #fff;">Loading account...</div>
+      <div style="color: var(--text-muted);">Checking profile status</div>
     </div>
-  </div>
-
-  <!-- Telebirr Payment Instructions -->
-  <div class="card">
-    <h3 style="font-size: 15px; font-weight: 700; color: #fff;">1. Pay via Telebirr</h3>
-    <div class="account-box">
-      <div>Send exactly <strong id="price-label" style="color: #4ade80;">50.00 ETB</strong> via Telebirr to:</div>
-      <div id="account-holder" style="color: var(--text-muted); margin-top: 4px;">Account: LUB Auctions Ethiopia</div>
-      <div id="account-number" class="account-number">0911223344</div>
-    </div>
-    <p style="font-size: 12px; color: var(--text-muted);">
-      Payment is verified automatically via phone SMS forwarder. No third-party gateway needed!
-    </p>
-  </div>
-
-  <!-- Bidding Form Card -->
-  <div class="card" id="bid-form-card">
-    <h3 style="font-size: 15px; font-weight: 700; color: #fff;">2. Submit Your Unique Bid</h3>
-
-    <label for="bidder-phone">Your Telebirr Phone Number:</label>
-    <input type="text" id="bidder-phone" placeholder="e.g. 0911223344" onchange="saveProfile()">
-
-    <label for="bidder-name">Your Full Name (As in Telebirr, optional):</label>
-    <input type="text" id="bidder-name" placeholder="e.g. Abebe Kebede" onchange="saveProfile()">
-
-    <label for="bid-amount">Your Secret Lowest Unique Bid (ETB):</label>
-    <input type="number" id="bid-amount" step="0.01" min="0.01" placeholder="e.g. 14.27">
-
-    <label for="claimed-tx-id">Telebirr Transaction ID (From SMS, optional for instant match):</label>
-    <input type="text" id="claimed-tx-id" placeholder="e.g. CC49O55U1N">
-
-    <button id="submit-btn" onclick="submitBid()">
-      Pay &amp; Submit Bid to Purgatory
+    <button type="button" class="btn-inline" id="edit-profile-btn" onclick="toggleProfileEditor()">
+      Edit Profile
     </button>
   </div>
 
-  <!-- Live Realm Status Card (Purgatory -> Heaven -> Hell) -->
-  <div id="realm-status-card" class="realm-card">
-    <div class="realm-title" id="realm-title"></div>
-    <p id="realm-desc" style="font-size: 13px;"></p>
-    <div id="realm-timer" class="timer-text"></div>
+  <!-- Inline Register / Edit Profile Card -->
+  <div class="card" id="profile-editor-card" style="display: none;">
+    <h3 id="profile-editor-title">Register / Edit Account</h3>
+    <p class="hint" style="margin-bottom: 8px;">
+      Your registered Name and Phone number autofill on bidding forms and are required to submit complaints.
+    </p>
+    <label for="profile-name">Full Name (as on Telebirr):</label>
+    <input type="text" id="profile-name" placeholder="e.g. Abebe Kebede" maxlength="100">
 
-    <!-- 10-Minute Complaint Section in Purgatory -->
-    <div id="complaint-box" style="display: none; margin-top: 14px; border-top: 1px solid rgba(255,255,255,0.1); padding-top: 12px;">
-      <h4 style="font-size: 14px; color: var(--purgatory); margin-bottom: 4px;">⚠️ Over 10 Minutes Without Confirmation?</h4>
-      <p style="font-size: 12px; color: var(--text-muted); margin-bottom: 8px;">
-        If you transferred via Telebirr and confirmation didn't arrive, file a complaint for manual admin payment evaluation.
+    <label for="profile-phone">Telebirr Phone Number:</label>
+    <input type="text" id="profile-phone" placeholder="e.g. 0911223344" maxlength="20">
+
+    <div style="display: flex; gap: 8px;">
+      <button type="button" id="save-profile-btn" onclick="saveServerProfile()" style="flex: 2;">Save Profile</button>
+      <button type="button" class="btn-ghost" onclick="toggleProfileEditor(false)" style="flex: 1;">Cancel</button>
+    </div>
+    <div id="profile-toast" class="status-banner"></div>
+  </div>
+
+  <!-- Navigation Tabs -->
+  <div class="nav-tabs">
+    <button type="button" class="nav-tab active" id="nav-bid" onclick="switchView('bid')">Place Bid</button>
+    <button type="button" class="nav-tab" id="nav-mybids" onclick="switchView('mybids')">My Bids (<span id="mybids-count">0</span>)</button>
+    <button type="button" class="nav-tab" id="nav-complaint" onclick="switchView('complaint')">Complaint</button>
+  </div>
+
+  <!-- VIEW 1: PLACE BID -->
+  <div id="view-bid">
+    <div class="card">
+      <img id="item-image" class="item-image" alt="Auction item image">
+      <h2 id="item-title">Loading Auction...</h2>
+      <p id="item-desc" style="font-size: 13px; color: var(--text-muted); margin-top: 4px;"></p>
+      <p id="item-deadline" style="font-size: 12px; color: var(--text-muted); margin-top: 6px;"></p>
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 10px;">
+        <span style="font-size: 13px; color: var(--text-muted);">Required Bid Ticket Fee:</span>
+        <span id="ticket-price-badge" class="badge badge-confirmed" style="font-size: 13px;">50.00 ETB</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>1. Pay Ticket Fee via Telebirr</h3>
+      <div class="account-box">
+        <div>Send exactly <strong id="price-label" style="color: #4ade80;">50.00 ETB</strong> via Telebirr to:</div>
+        <div id="account-holder" style="color: var(--text-muted); margin-top: 4px;">Account: LUB Auctions Ethiopia</div>
+        <div id="account-number" class="account-number">0911223344</div>
+      </div>
+      <p class="hint">
+        You can submit multiple distinct bids on this item. Payment verification is processed on a first-come, first-served basis.
       </p>
-      <textarea id="complaint-notes" rows="2" placeholder="e.g. Paid 50 ETB at 14:30 from 0911223344, Txn ID CC49O55U1N"></textarea>
-      <button class="btn-secondary" onclick="fileComplaint()" style="padding: 10px; font-size: 13px; margin-top: 6px;">
-        Submit Payment Complaint for Manual Review
+    </div>
+
+    <div class="card" id="bid-form-card">
+      <div style="display: flex; justify-content: space-between; align-items: center;">
+        <h3 style="margin-bottom: 0;">2. Submit Your Bid</h3>
+        <button type="button" class="btn-ghost" onclick="fillFromProfile()" style="width: auto; margin: 0; padding: 5px 10px; font-size: 11px;">
+          Use Saved Profile
+        </button>
+      </div>
+      <p class="hint" style="margin-bottom: 4px;">
+        Autofilled from your profile. You may temporarily change these fields for this bid without altering your saved account.
+      </p>
+
+      <label for="bidder-phone">Telebirr Phone Number:</label>
+      <input type="text" id="bidder-phone" placeholder="e.g. 0911223344" maxlength="20">
+
+      <label for="bidder-name">Full Name (As in Telebirr):</label>
+      <input type="text" id="bidder-name" placeholder="e.g. Abebe Kebede" maxlength="100">
+
+      <label for="bid-amount">Your Lowest Unique Bid Amount (ETB):</label>
+      <input type="number" id="bid-amount" step="0.01" min="0.01" placeholder="e.g. 14.27">
+
+      <label for="claimed-tx-id">Telebirr Transaction Reference (Optional, for faster match):</label>
+      <input type="text" id="claimed-tx-id" placeholder="e.g. CC49O55U1N" maxlength="40">
+
+      <button type="button" id="submit-btn" onclick="submitBid()">
+        Submit Bid
       </button>
+
+      <div id="bid-banner" class="status-banner"></div>
     </div>
   </div>
 
-  <div id="status-toast" style="margin-top: 12px; font-size: 13px; text-align: center;"></div>
+  <!-- VIEW 2: MY BIDS -->
+  <div id="view-mybids" style="display: none;">
+    <div class="card">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+        <h3 style="margin-bottom: 0;">Your Submitted Bids</h3>
+        <button type="button" class="btn-ghost" onclick="loadMyBids()" style="width: auto; margin: 0; padding: 6px 12px; font-size: 12px;">
+          Refresh
+        </button>
+      </div>
+      <div id="mybids-list">
+        <p style="font-size: 13px; color: var(--text-muted);">Loading your bids...</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- VIEW 3: SUBMIT COMPLAINT -->
+  <div id="view-complaint" style="display: none;">
+    <div class="card">
+      <h3>Submit a Bidding / Payment Complaint</h3>
+      <div id="complaint-reg-warning" class="status-banner banner-error" style="display: none; margin-bottom: 12px;">
+        <strong>Account Registration Required:</strong> Please register your Full Name and Phone number before submitting a complaint.
+        <button type="button" class="btn-secondary" onclick="toggleProfileEditor(true)" style="margin-top: 8px; padding: 9px;">
+          Register Account Now
+        </button>
+      </div>
+
+      <div id="complaint-form-fields">
+        <label for="complaint-bid-select">Related Bid (Optional):</label>
+        <select id="complaint-bid-select">
+          <option value="">General / Unmatched Payment Issue</option>
+        </select>
+
+        <label for="complaint-tx-id">Telebirr Transaction Reference (Optional):</label>
+        <input type="text" id="complaint-tx-id" placeholder="e.g. CC49O55U1N" maxlength="40">
+
+        <label for="complaint-notes">Describe Your Issue:</label>
+        <textarea id="complaint-notes" rows="3" maxlength="1000" placeholder="e.g. Paid 50.00 ETB at 14:30 from 0911223344, payment has not been verified yet."></textarea>
+
+        <button type="button" id="submit-complaint-btn" class="btn-secondary" onclick="submitComplaint()">
+          Submit Complaint
+        </button>
+      </div>
+
+      <div id="complaint-banner" class="status-banner"></div>
+    </div>
+
+    <div class="card">
+      <h3>Recent Complaints</h3>
+      <div id="mycomplaints-list">
+        <p style="font-size: 13px; color: var(--text-muted);">No complaints submitted.</p>
+      </div>
+    </div>
+  </div>
 
   <script>
     const tg = window.Telegram ? window.Telegram.WebApp : null;
@@ -203,195 +335,443 @@
 
     const params = new URLSearchParams(window.location.search);
     const itemId = params.get("item_id");
-    let activePurgatoryId = localStorage.getItem("active_purgatory_id");
-    let pollInterval = null;
 
-    // Load saved bidder profile
-    document.getElementById("bidder-phone").value = localStorage.getItem("telebirr_phone") || "";
-    document.getElementById("bidder-name").value = localStorage.getItem("telebirr_name") || "";
+    let userProfile = { telebirr_name: "", telebirr_phone: "", is_registered: false };
+    let myBids = [];
+    let isSubmittingBid = false;
+    let currentIdempotencyKey = generateIdempotencyKey();
 
-    function saveProfile() {
-      localStorage.setItem("telebirr_phone", document.getElementById("bidder-phone").value.trim());
-      localStorage.setItem("telebirr_name", document.getElementById("bidder-name").value.trim());
+    function generateIdempotencyKey() {
+      if (window.crypto && typeof window.crypto.randomUUID === "function") {
+        return window.crypto.randomUUID();
+      }
+      return "idem-" + Date.now() + "-" + Math.random().toString(36).slice(2, 10);
+    }
+
+    function getHeaders(withJson = false) {
+      const h = { "X-Telegram-Init-Data": tg ? tg.initData : "" };
+      if (withJson) h["Content-Type"] = "application/json";
+      return h;
+    }
+
+    function validatePhone(phone) {
+      const digits = (phone || "").replace(/[\s\-().+]/g, "");
+      return /^(0[79]\d{8}|251[79]\d{8}|[79]\d{8})$/.test(digits);
+    }
+
+    function escapeHtml(str) {
+      return String(str || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function showBanner(elId, type, htmlMsg) {
+      const el = document.getElementById(elId);
+      el.className = "status-banner banner-" + type;
+      el.innerHTML = htmlMsg;
+      el.style.display = "block";
+    }
+
+    function hideBanner(elId) {
+      const el = document.getElementById(elId);
+      el.style.display = "none";
+    }
+
+    function switchView(viewName) {
+      ["bid", "mybids", "complaint"].forEach(v => {
+        document.getElementById("view-" + v).style.display = (v === viewName) ? "block" : "none";
+        document.getElementById("nav-" + v).classList.toggle("active", v === viewName);
+      });
+      if (viewName === "mybids") loadMyBids();
+      if (viewName === "complaint") {
+        loadMyBids();
+        loadMyComplaints();
+        updateComplaintRegistrationGate();
+      }
+    }
+
+    function toggleProfileEditor(forceOpen) {
+      const card = document.getElementById("profile-editor-card");
+      const open = forceOpen !== undefined ? forceOpen : (card.style.display === "none");
+      card.style.display = open ? "block" : "none";
+      if (open) {
+        document.getElementById("profile-name").value = userProfile.telebirr_name || "";
+        document.getElementById("profile-phone").value = userProfile.telebirr_phone || "";
+        hideBanner("profile-toast");
+      }
+    }
+
+    function fillFromProfile() {
+      document.getElementById("bidder-name").value = userProfile.telebirr_name || "";
+      document.getElementById("bidder-phone").value = userProfile.telebirr_phone || "";
+    }
+
+    async function loadProfile() {
+      try {
+        const res = await fetch("/api/user/profile", { headers: getHeaders() });
+        if (!res.ok) return;
+        userProfile = await res.json();
+        renderProfileBar();
+        if (userProfile.is_registered) {
+          if (!document.getElementById("bidder-phone").value) {
+            document.getElementById("bidder-phone").value = userProfile.telebirr_phone;
+          }
+          if (!document.getElementById("bidder-name").value) {
+            document.getElementById("bidder-name").value = userProfile.telebirr_name;
+          }
+        }
+        updateComplaintRegistrationGate();
+      } catch (e) {
+        console.error("Profile load error:", e);
+      }
+    }
+
+    function renderProfileBar() {
+      const sum = document.getElementById("profile-summary");
+      const btn = document.getElementById("edit-profile-btn");
+      if (userProfile.is_registered) {
+        sum.innerHTML = `
+          <div style="font-weight: 700; color: #4ade80;">Registered: ${escapeHtml(userProfile.telebirr_name)}</div>
+          <div style="color: var(--text-muted);">Phone: ${escapeHtml(userProfile.telebirr_phone)}</div>
+        `;
+        btn.innerText = "Edit Profile";
+      } else {
+        sum.innerHTML = `
+          <div style="font-weight: 700; color: var(--pending);">Account Not Registered</div>
+          <div style="color: var(--text-muted);">Register Name &amp; Phone to autofill &amp; file complaints</div>
+        `;
+        btn.innerText = "Register";
+      }
+    }
+
+    function updateComplaintRegistrationGate() {
+      const warn = document.getElementById("complaint-reg-warning");
+      const fields = document.getElementById("complaint-form-fields");
+      if (userProfile.is_registered) {
+        warn.style.display = "none";
+        fields.style.display = "block";
+      } else {
+        warn.style.display = "block";
+        fields.style.display = "none";
+      }
+    }
+
+    async function saveServerProfile() {
+      const name = document.getElementById("profile-name").value.trim();
+      const phone = document.getElementById("profile-phone").value.trim();
+      if (name.length < 2) {
+        showBanner("profile-toast", "error", "Please enter your full name (at least 2 characters).");
+        return;
+      }
+      if (!validatePhone(phone)) {
+        showBanner("profile-toast", "error", "Enter a valid Ethiopian phone number (e.g. 0911223344).");
+        return;
+      }
+
+      const btn = document.getElementById("save-profile-btn");
+      btn.disabled = true;
+      try {
+        const res = await fetch("/api/user/profile", {
+          method: "PUT",
+          headers: getHeaders(true),
+          body: JSON.stringify({ telebirr_name: name, telebirr_phone: phone })
+        });
+        const data = await res.json();
+        if (res.ok) {
+          userProfile = data;
+          renderProfileBar();
+          fillFromProfile();
+          updateComplaintRegistrationGate();
+          showBanner("profile-toast", "success", "Profile saved! Bidding fields have been autofilled.");
+          setTimeout(() => toggleProfileEditor(false), 900);
+        } else {
+          showBanner("profile-toast", "error", escapeHtml(data.detail || "Could not save profile."));
+        }
+      } catch (e) {
+        showBanner("profile-toast", "error", "Network error: " + escapeHtml(e.message));
+      } finally {
+        btn.disabled = false;
+      }
     }
 
     async function loadItem() {
+      if (!itemId) {
+        document.getElementById("item-title").innerText = "No Auction Selected";
+        document.getElementById("item-desc").innerText = "Open an auction from the Telegram channel or bot menu.";
+        return;
+      }
       try {
-        const initData = tg ? tg.initData : "";
-        const res = await fetch(`/api/items/${itemId}`, {
-          headers: { "X-Telegram-Init-Data": initData }
-        });
+        const res = await fetch(`/api/items/${itemId}`, { headers: getHeaders() });
         if (res.ok) {
           const data = await res.json();
           document.getElementById("item-title").innerText = data.title;
+          document.getElementById("item-desc").innerText = data.description || "";
           document.getElementById("item-deadline").innerText = `Closes: ${new Date(data.deadline).toLocaleString()}`;
+          const img = document.getElementById("item-image");
+          if (data.image_url) {
+            img.src = data.image_url;
+            img.style.display = "block";
+          } else {
+            img.style.display = "none";
+          }
           const price = Number(data.ticket_price_etb).toFixed(2);
           document.getElementById("ticket-price-badge").innerText = `${price} ETB`;
           document.getElementById("price-label").innerText = `${price} ETB`;
 
           if (data.merchant_accounts && data.merchant_accounts.telebirr) {
             document.getElementById("account-number").innerText = data.merchant_accounts.telebirr.account;
-            document.getElementById("account-holder").innerText = `Account: ${data.merchant_holder || 'LUB Auctions'}`;
+            document.getElementById("account-holder").innerText = `Account: ${data.merchant_holder || 'Gibi Chereta'}`;
           }
+        } else {
+          document.getElementById("item-title").innerText = "Auction Not Found";
         }
       } catch (e) {
         console.error("Load item error:", e);
       }
     }
 
+    function resetBidForm() {
+      document.getElementById("bid-amount").value = "";
+      document.getElementById("claimed-tx-id").value = "";
+      fillFromProfile();
+      currentIdempotencyKey = generateIdempotencyKey();
+    }
+
     async function submitBid() {
-      saveProfile();
+      if (isSubmittingBid) return;
+      if (!itemId) {
+        showBanner("bid-banner", "error", "No auction item selected.");
+        return;
+      }
+
       const phone = document.getElementById("bidder-phone").value.trim();
       const name = document.getElementById("bidder-name").value.trim();
-      const amount = parseFloat(document.getElementById("bid-amount").value);
+      const amountRaw = document.getElementById("bid-amount").value.trim();
+      const amount = parseFloat(amountRaw);
       const claimedTx = document.getElementById("claimed-tx-id").value.trim();
-      const statusEl = document.getElementById("status-toast");
 
-      if (!phone || phone.length < 9) {
-        statusEl.style.color = "#f87171";
-        statusEl.innerText = "Please enter your valid Telebirr phone number.";
+      if (!validatePhone(phone)) {
+        showBanner("bid-banner", "error", "Please enter a valid Ethiopian Telebirr phone number (e.g. 0911223344).");
         return;
       }
-      if (!amount || amount <= 0) {
-        statusEl.style.color = "#f87171";
-        statusEl.innerText = "Please enter a valid bid amount.";
+      if (!name || name.length < 2) {
+        showBanner("bid-banner", "error", "Please enter your full name.");
+        return;
+      }
+      if (!amount || isNaN(amount) || amount <= 0) {
+        showBanner("bid-banner", "error", "Please enter a valid positive bid amount.");
+        return;
+      }
+      if (claimedTx && !/^[A-Za-z0-9_-]{4,40}$/.test(claimedTx)) {
+        showBanner("bid-banner", "error", "Transaction ID must be 4-40 alphanumeric characters.");
         return;
       }
 
-      statusEl.style.color = "#fff";
-      statusEl.innerText = "Submitting bid to server...";
+      isSubmittingBid = true;
+      const submitBtn = document.getElementById("submit-btn");
+      submitBtn.disabled = true;
+      submitBtn.innerText = "Submitting Bid...";
+      hideBanner("bid-banner");
 
-      const initData = tg ? tg.initData : "";
       try {
         const res = await fetch("/api/telebirr/bids/submit", {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "X-Telegram-Init-Data": initData
-          },
+          headers: getHeaders(true),
           body: JSON.stringify({
             item_id: itemId,
-            bid_amount: amount,
+            bid_amount: amount.toFixed(2),
             telebirr_phone: phone,
             telebirr_name: name,
-            claimed_tx_id: claimedTx || null
+            claimed_tx_id: claimedTx || null,
+            idempotency_key: currentIdempotencyKey,
+            save_to_profile: false
           })
         });
 
         const data = await res.json();
         if (res.ok) {
-          statusEl.innerText = "";
-          if (data.status === "heaven") {
-            showRealmHeaven(amount, data.transaction_id);
+          if (data.status === "confirmed") {
+            showBanner(
+              "bid-banner",
+              "success",
+              `<strong>Confirmed!</strong> Your bid of <b>${amount.toFixed(2)} ETB</b> is verified and active (Ref: <code>${escapeHtml(data.transaction_id || '')}</code>).`
+            );
           } else {
-            activePurgatoryId = data.purgatory_id;
-            localStorage.setItem("active_purgatory_id", activePurgatoryId);
-            showRealmPurgatory(amount, data.created_at);
-            startStatusPolling(activePurgatoryId);
+            showBanner(
+              "bid-banner",
+              "pending",
+              `<strong>Submitted — Pending Payment Verification.</strong> Your bid of <b>${amount.toFixed(2)} ETB</b> is queued and will be verified on a first-come, first-served basis once Telebirr payment arrives.`
+            );
           }
+          // Reset the bidding page form so repeated clicks cannot replicate the bid
+          resetBidForm();
+          loadMyBids();
         } else {
-          statusEl.style.color = "#f87171";
-          statusEl.innerText = data.detail || "Submission failed.";
+          showBanner("bid-banner", "error", escapeHtml(data.detail || "Bid submission failed."));
         }
       } catch (e) {
-        statusEl.style.color = "#f87171";
-        statusEl.innerText = "Network error: " + e.message;
+        showBanner("bid-banner", "error", "Network error: " + escapeHtml(e.message));
+      } finally {
+        isSubmittingBid = false;
+        submitBtn.disabled = false;
+        submitBtn.innerText = "Submit Bid";
       }
     }
 
-    function showRealmHeaven(amount, txId) {
-      const card = document.getElementById("realm-status-card");
-      card.className = "realm-card realm-heaven";
-      card.style.display = "block";
-      document.getElementById("realm-title").innerHTML = "✨ Confirmed in Heaven!";
-      document.getElementById("realm-desc").innerHTML = `Your payment was verified via Telebirr SMS. Your secret bid of <b>${amount.toFixed(2)} ETB</b> is active in the auction!`;
-      document.getElementById("realm-timer").innerHTML = `Txn: <code>${txId || 'Verified'}</code>`;
-      document.getElementById("complaint-box").style.display = "none";
-      if (pollInterval) clearInterval(pollInterval);
+    async function loadMyBids() {
+      try {
+        const res = await fetch("/api/user/bids", { headers: getHeaders() });
+        if (!res.ok) return;
+        const data = await res.json();
+        myBids = data.bids || [];
+        document.getElementById("mybids-count").innerText = myBids.length;
+        renderMyBids();
+        populateComplaintBidSelect();
+      } catch (e) {
+        console.error("Load my bids error:", e);
+      }
     }
 
-    function showRealmPurgatory(amount, createdAt) {
-      const card = document.getElementById("realm-status-card");
-      card.className = "realm-card realm-purgatory";
-      card.style.display = "block";
-      document.getElementById("realm-title").innerHTML = "⏳ Waiting in Purgatory";
-      document.getElementById("realm-desc").innerHTML = `Your bid of <b>${amount.toFixed(2)} ETB</b> is in Purgatory. Waiting for Telebirr SMS from phone forwarder...`;
-      document.getElementById("complaint-box").style.display = "none";
+    function renderMyBids() {
+      const container = document.getElementById("mybids-list");
+      if (!myBids.length) {
+        container.innerHTML = '<p style="font-size: 13px; color: var(--text-muted);">You have not submitted any bids yet.</p>';
+        return;
+      }
+      container.innerHTML = myBids.map(b => {
+        let badgeCls = "badge-pending";
+        if (b.status === "confirmed" || b.status === "resolved_approved") badgeCls = "badge-confirmed";
+        else if (b.status === "expired_unconfirmed" || b.status === "complaint_submitted") badgeCls = "badge-danger";
+
+        const complainBtn = b.can_complain
+          ? `<button type="button" class="btn-secondary" style="padding: 7px 10px; font-size: 12px; margin-top: 8px;" onclick="openComplaintForBid('${escapeHtml(b.reference_id || '')}', '${escapeHtml(b.transaction_id || '')}')">Submit Complaint for This Bid</button>`
+          : "";
+
+        return `
+          <div class="bid-row">
+            <div class="bid-row-top">
+              <strong style="font-size: 14px;">${escapeHtml(b.item_title)}</strong>
+              <span class="badge ${badgeCls}">${escapeHtml(b.status_label)}</span>
+            </div>
+            <div style="margin-top: 6px; font-size: 13px; display: flex; justify-content: space-between;">
+              <span>Bid: <strong>${Number(b.bid_amount).toFixed(2)} ETB</strong></span>
+              <span style="color: var(--text-muted); font-size: 11px;">${new Date(b.created_at).toLocaleString()}</span>
+            </div>
+            ${b.transaction_id ? `<div class="hint">Ref: <code>${escapeHtml(b.transaction_id)}</code></div>` : ""}
+            ${complainBtn}
+          </div>
+        `;
+      }).join("");
     }
 
-    function showRealmHell(itemTitle, deadline) {
-      const card = document.getElementById("realm-status-card");
-      card.className = "realm-card realm-hell";
-      card.style.display = "block";
-      document.getElementById("realm-title").innerHTML = "🔥 Moved to Hell";
-      document.getElementById("realm-desc").innerHTML = `The auction closed while your bid was unconfirmed. You have until <b>${new Date(deadline).toLocaleDateString()}</b> (30 days) to submit a dispute for a refund/manual review.`;
-      document.getElementById("complaint-box").style.display = "block";
-      if (pollInterval) clearInterval(pollInterval);
+    function populateComplaintBidSelect() {
+      const sel = document.getElementById("complaint-bid-select");
+      const currentVal = sel.value;
+      const eligible = myBids.filter(b => b.status !== "confirmed");
+      sel.innerHTML = '<option value="">General / Unmatched Payment Issue</option>' +
+        eligible.map(b => `<option value="${escapeHtml(b.reference_id)}">${escapeHtml(b.item_title)} — ${Number(b.bid_amount).toFixed(2)} ETB (${escapeHtml(b.status_label)})</option>`).join("");
+      if (currentVal) sel.value = currentVal;
     }
 
-    function startStatusPolling(purgatoryId) {
-      if (pollInterval) clearInterval(pollInterval);
-      pollInterval = setInterval(async () => {
-        try {
-          const res = await fetch(`/api/telebirr/purgatory/status/${purgatoryId}`);
-          if (res.ok) {
-            const data = await res.json();
-            if (data.realm === "heaven") {
-              showRealmHeaven(data.bid_amount, data.claimed_tx_id);
-            } else if (data.realm === "hell") {
-              showRealmHell(data.item_title, data.complaint_deadline);
-            } else {
-              // Still in Purgatory
-              const mins = Math.floor(data.age_seconds / 60);
-              const secs = data.age_seconds % 60;
-              document.getElementById("realm-timer").innerHTML = `Waiting for Phone SMS: <b>${mins}m ${secs}s</b>`;
-              if (data.can_file_complaint) {
-                document.getElementById("complaint-box").style.display = "block";
-              }
-            }
-          }
-        } catch (e) {
-          console.error("Polling error:", e);
-        }
-      }, 3000);
+    function openComplaintForBid(refId, txId) {
+      switchView("complaint");
+      if (refId) {
+        document.getElementById("complaint-bid-select").value = refId;
+      }
+      if (txId) {
+        document.getElementById("complaint-tx-id").value = txId;
+      }
     }
 
-    async function fileComplaint() {
+    async function submitComplaint() {
+      if (!userProfile.is_registered) {
+        updateComplaintRegistrationGate();
+        return;
+      }
+      const refId = document.getElementById("complaint-bid-select").value || null;
+      const txId = document.getElementById("complaint-tx-id").value.trim() || null;
       const notes = document.getElementById("complaint-notes").value.trim();
-      const claimedTx = document.getElementById("claimed-tx-id").value.trim();
-      const statusEl = document.getElementById("status-toast");
 
-      if (!notes) {
-        alert("Please describe your payment details (time, amount, sender phone).");
+      if (notes.length < 5) {
+        showBanner("complaint-banner", "error", "Please enter at least 5 characters describing your issue.");
+        return;
+      }
+      if (txId && !/^[A-Za-z0-9_-]{4,40}$/.test(txId)) {
+        showBanner("complaint-banner", "error", "Transaction ID must be 4-40 alphanumeric characters.");
         return;
       }
 
-      const initData = tg ? tg.initData : "";
+      const btn = document.getElementById("submit-complaint-btn");
+      btn.disabled = true;
+      btn.innerText = "Submitting...";
+      hideBanner("complaint-banner");
+
       try {
-        const res = await fetch(`/api/telebirr/purgatory/${activePurgatoryId}/complaint`, {
+        const res = await fetch("/api/user/complaints", {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "X-Telegram-Init-Data": initData
-          },
-          body: JSON.stringify({ complaint_notes: notes, claimed_tx_id: claimedTx || null })
+          headers: getHeaders(true),
+          body: JSON.stringify({
+            complaint_notes: notes,
+            claimed_tx_id: txId,
+            reference_id: refId,
+            item_id: itemId || null
+          })
         });
         const data = await res.json();
         if (res.ok) {
-          alert("✓ Dispute complaint submitted! An administrator will evaluate your Telebirr payment.");
-          document.getElementById("complaint-box").style.display = "none";
+          showBanner("complaint-banner", "success", escapeHtml(data.message || "Complaint submitted successfully!"));
+          document.getElementById("complaint-notes").value = "";
+          document.getElementById("complaint-tx-id").value = "";
+          document.getElementById("complaint-bid-select").value = "";
+          loadMyBids();
+          loadMyComplaints();
         } else {
-          alert(data.detail || "Error filing complaint");
+          showBanner("complaint-banner", "error", escapeHtml(data.detail || "Could not submit complaint."));
         }
       } catch (e) {
-        alert("Network error: " + e.message);
+        showBanner("complaint-banner", "error", "Network error: " + escapeHtml(e.message));
+      } finally {
+        btn.disabled = false;
+        btn.innerText = "Submit Complaint";
       }
     }
 
-    loadItem();
-    if (activePurgatoryId) {
-      startStatusPolling(activePurgatoryId);
+    async function loadMyComplaints() {
+      try {
+        const res = await fetch("/api/user/complaints", { headers: getHeaders() });
+        if (!res.ok) return;
+        const data = await res.json();
+        const list = data.complaints || [];
+        const el = document.getElementById("mycomplaints-list");
+        if (!list.length) {
+          el.innerHTML = '<p style="font-size: 13px; color: var(--text-muted);">No complaints submitted yet.</p>';
+          return;
+        }
+        el.innerHTML = list.map(c => {
+          const badgeCls = c.status === "resolved_approved" ? "badge-confirmed" : (c.status === "open" ? "badge-pending" : "badge-danger");
+          const label = c.status === "open" ? "Open" : (c.status === "resolved_approved" ? "Approved" : "Not Approved");
+          return `
+            <div class="bid-row">
+              <div class="bid-row-top">
+                <strong style="font-size: 13px;">${escapeHtml(c.item_title || "Payment Complaint")}</strong>
+                <span class="badge ${badgeCls}">${label}</span>
+              </div>
+              <div style="font-size: 12px; color: #cbd5e1; margin-top: 6px;">${escapeHtml(c.notes)}</div>
+              ${c.resolution_notes ? `<div class="hint" style="color: #93c5fd;">Resolution: ${escapeHtml(c.resolution_notes)}</div>` : ""}
+              <div class="hint">${new Date(c.created_at).toLocaleString()}</div>
+            </div>
+          `;
+        }).join("");
+      } catch (e) {
+        console.error("Load complaints error:", e);
+      }
     }
+
+    loadProfile();
+    loadItem();
+    loadMyBids();
   </script>
 </body>
 </html>

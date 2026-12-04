@@ -134,6 +134,16 @@ async def setup_test_db(db: AsyncSession):
             status TEXT DEFAULT 'unclaimed'
         );
     """))
+    await db.execute(text("""
+        CREATE TABLE IF NOT EXISTS activity_logs (
+            log_id TEXT PRIMARY KEY,
+            event_type TEXT NOT NULL,
+            actor TEXT DEFAULT 'system',
+            summary TEXT NOT NULL,
+            details TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+    """))
     await db.commit()
 
 

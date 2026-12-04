@@ -37,12 +37,15 @@ fun DashboardScreen(
     viewModel: MainViewModel,
     onNavigateToSettings: () -> Unit,
     onOpenSimulation: () -> Unit,
-    onSelectMessage: (QueuedMessageEntity) -> Unit
+    onSelectMessage: (QueuedMessageEntity) -> Unit,
+    onLockApp: () -> Unit
 ) {
     val messages by viewModel.allMessages.collectAsState()
     val stats by viewModel.statistics.collectAsState()
     val isOnline by viewModel.isOnline.collectAsState()
     val settings by viewModel.settings.collectAsState()
+    val hostHealth by viewModel.hostHealth.collectAsState()
+    val urlSyncStatus by viewModel.urlSyncStatus.collectAsState()
 
     var selectedFilter by remember { mutableStateOf<QueueStatus?>(null) }
     var showStatsDetails by remember { mutableStateOf(false) }
@@ -89,6 +92,15 @@ fun DashboardScreen(
                             tint = Color.White
                         )
                     }
+                    if (settings.isLockEnabled && settings.passwordHash.isNotBlank()) {
+                        IconButton(onClick = onLockApp) {
+                            Icon(
+                                Icons.Default.Lock,
+                                contentDescription = "Lock App",
+                                tint = TelebirrSecondary
+                            )
+                        }
+                    }
                     IconButton(onClick = onNavigateToSettings) {
                         Icon(
                             Icons.Default.Settings,
@@ -108,6 +120,61 @@ fun DashboardScreen(
                 .padding(horizontal = 16.dp)
         ) {
             Spacer(modifier = Modifier.height(8.dp))
+
+            // Host Unreachable Alarm Banner (f.2 & f.3)
+            if (!hostHealth.isHostReachable || hostHealth.isAlarmActive) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF991B1B)),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp)
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = Color.Yellow)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (hostHealth.isAlarmActive) "ALARM: HTTP HOST UNREACHABLE" else "Server Host Unreachable",
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                fontSize = 13.sp
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = hostHealth.alarmReason ?: "Server may have restarted and changed URL.",
+                            color = Color.White.copy(alpha = 0.9f),
+                            fontSize = 11.sp
+                        )
+                        if (!urlSyncStatus.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(urlSyncStatus!!, color = Color(0xFFFDE68A), fontSize = 11.sp)
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { viewModel.syncUrlFromPrivateChannel() },
+                                colors = ButtonDefaults.buttonColors(containerColor = TelebirrSecondary),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text("Sync URL Now", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                            if (hostHealth.isAlarmActive) {
+                                OutlinedButton(
+                                    onClick = { viewModel.silenceHostAlarm() },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    shape = RoundedCornerShape(8.dp),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
+                                ) {
+                                    Text("Silence Alarm", fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
             // Offline Banner
             if (!isOnline) {

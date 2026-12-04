@@ -4,6 +4,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from app.database import AsyncSessionLocal
 from app.bot import bot
 from app.config import CHANNEL_ID
+from app.activity_service import log_activity, update_server_heartbeat
 
 logger = logging.getLogger("auction_worker")
 scheduler = AsyncIOScheduler()
@@ -154,6 +155,19 @@ async def process_expired_auctions():
                 if count_moved and count_moved > 0:
                     logger.info(f"Auction {item_id} closed: {count_moved} unconfirmed bids moved to Hell with 30-day deadline.")
 
+                await log_activity(
+                    db,
+                    event_type="auction_closed",
+                    actor="worker",
+                    summary=f"Auction closed: {item['title']}",
+                    details={
+                        "item_id": str(item_id),
+                        "winner_user_id": winner["user_id"] if winner else None,
+                        "winning_bid": float(winner["bid_amount"]) if winner else None,
+                        "unconfirmed_moved_to_hell": count_moved or 0,
+                    },
+                )
+
 
 async def purge_expired_hell_records():
     """
@@ -177,4 +191,5 @@ async def purge_expired_hell_records():
 def start_worker():
     scheduler.add_job(process_expired_auctions, "interval", seconds=5, max_instances=1)
     scheduler.add_job(purge_expired_hell_records, "interval", minutes=30, max_instances=1)
+    scheduler.add_job(update_server_heartbeat, "interval", seconds=30, max_instances=1)
     scheduler.start()

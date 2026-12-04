@@ -3,6 +3,7 @@ package com.telebirr.forwarder
 import android.app.Application
 import com.telebirr.forwarder.data.local.AppDatabase
 import com.telebirr.forwarder.receiver.NotificationHelper
+import com.telebirr.forwarder.service.ForwarderForegroundService
 import com.telebirr.forwarder.worker.WorkScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,7 +27,8 @@ class TelebirrApp : Application() {
             }
         }
 
-        // Schedule periodic backup sync worker
+        // Schedule periodic backup sync worker & start persistent foreground service
         WorkScheduler.schedulePeriodicBackup(this)
+        ForwarderForegroundService.startService(this)
     }
 }

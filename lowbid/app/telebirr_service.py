@@ -1,20 +1,27 @@
 import base64
 import hashlib
 import json
+import os
 import socket
 import logging
+import uuid
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
+import httpx
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import (
     TELEBIRR_ENCRYPTION_KEY,
+    PRIVATE_URL_CHANNEL_ID,
+    URL_BROADCAST_BOT_TOKEN,
     get_public_base_url,
     set_runtime_public_urls,
 )
 from app.bot import bot
+from app.activity_service import log_activity, log_activity_standalone
 
 try:
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -32,6 +39,9 @@ CHANNEL_STATE = {
     "custom_production_url": "",
     "encryption_enabled": True,
     "encryption_key": DEFAULT_ENCRYPTION_KEY,
+    "private_url_channel_id": PRIVATE_URL_CHANNEL_ID,
+    "last_url_broadcast": None,
+    "last_broadcast_url": None,
     "last_phone_contact": None,
     "last_phone_device": None,
 }
@@ -85,6 +95,10 @@ def get_channel_info() -> dict:
         "active_url": active_url,
         "encryption_enabled": CHANNEL_STATE["encryption_enabled"],
         "encryption_key": CHANNEL_STATE["encryption_key"],
+        "private_url_channel_id": CHANNEL_STATE["private_url_channel_id"],
+        "broadcast_configured": bool(CHANNEL_STATE["private_url_channel_id"] and URL_BROADCAST_BOT_TOKEN),
+        "last_url_broadcast": CHANNEL_STATE["last_url_broadcast"],
+        "last_broadcast_url": CHANNEL_STATE["last_broadcast_url"],
         "local_ip": local_ip,
         "channels": channels,
         "last_phone_contact": CHANNEL_STATE["last_phone_contact"],
@@ -98,6 +112,7 @@ def set_channel_config(
     encryption_key: str = None,
     encryption_enabled: bool = None,
     public_base_url: str = None,
+    private_url_channel_id: Optional[int] = None,
 ):
     if channel in ("local_network", "emulator", "production"):
         CHANNEL_STATE["active_channel"] = channel
@@ -111,6 +126,99 @@ def set_channel_config(
         CHANNEL_STATE["encryption_key"] = encryption_key.strip()
     if encryption_enabled is not None:
         CHANNEL_STATE["encryption_enabled"] = encryption_enabled
+    if private_url_channel_id is not None:
+        CHANNEL_STATE["private_url_channel_id"] = int(private_url_channel_id)
+
+
+def encrypt_envelope(payload: dict, key_str: str) -> dict:
+    if not CRYPTO_AVAILABLE:
+        raise RuntimeError("cryptography module is not installed on server.")
+    key = derive_aes_key(key_str)
+    aesgcm = AESGCM(key)
+    iv = os.urandom(12)
+    plaintext = json.dumps(payload).encode("utf-8")
+    ciphertext = aesgcm.encrypt(iv, plaintext, None)
+    return {
+        "algorithm": "AES-256-GCM",
+        "iv": base64.b64encode(iv).decode("utf-8"),
+        "ciphertext": base64.b64encode(ciphertext).decode("utf-8"),
+    }
+
+
+async def broadcast_url_to_private_channel(
+    public_base_url: Optional[str] = None,
+    webhook_url: Optional[str] = None,
+) -> dict:
+    """
+    Encrypts and broadcasts the latest server URL to the private Telegram URL channel,
+    and pins the message so the mobile forwarder app can fetch it via getChat.
+    """
+    channel_id = CHANNEL_STATE.get("private_url_channel_id") or PRIVATE_URL_CHANNEL_ID
+    bot_token = URL_BROADCAST_BOT_TOKEN
+    info = get_channel_info()
+    resolved_webhook = (webhook_url or info["active_url"]).strip()
+    resolved_base = (public_base_url or get_public_base_url()).strip().rstrip("/")
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    if not channel_id or not bot_token:
+        return {
+            "broadcasted": False,
+            "reason": "Private URL channel ID or Bot Token is not configured.",
+            "webhook_url": resolved_webhook,
+        }
+
+    payload = {
+        "event": "server_url_update",
+        "public_base_url": resolved_base,
+        "webhook_url": resolved_webhook,
+        "timestamp": now_iso,
+    }
+    envelope = encrypt_envelope(payload, CHANNEL_STATE["encryption_key"])
+    message_text = "#GIBI_URL_SYNC\n" + json.dumps(envelope, separators=(",", ":"))
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            send_resp = await client.post(
+                f"https://api.telegram.org/bot{bot_token}/sendMessage",
+                json={
+                    "chat_id": channel_id,
+                    "text": message_text,
+                    "disable_notification": True,
+                },
+            )
+            send_data = send_resp.json()
+            if not send_data.get("ok"):
+                return {
+                    "broadcasted": False,
+                    "reason": send_data.get("description", "Telegram sendMessage failed"),
+                }
+            msg_id = send_data["result"]["message_id"]
+            await client.post(
+                f"https://api.telegram.org/bot{bot_token}/pinChatMessage",
+                json={
+                    "chat_id": channel_id,
+                    "message_id": msg_id,
+                    "disable_notification": True,
+                },
+            )
+        CHANNEL_STATE["last_url_broadcast"] = now_iso
+        CHANNEL_STATE["last_broadcast_url"] = resolved_webhook
+        await log_activity_standalone(
+            event_type="tunnel_url_changed",
+            actor="system",
+            summary=f"Broadcasted server URL to private channel: {resolved_webhook}",
+            details={"webhook_url": resolved_webhook, "public_base_url": resolved_base, "channel_id": channel_id},
+        )
+        return {
+            "broadcasted": True,
+            "webhook_url": resolved_webhook,
+            "public_base_url": resolved_base,
+            "channel_id": channel_id,
+            "timestamp": now_iso,
+        }
+    except Exception as exc:
+        logger.warning(f"Private URL channel broadcast failed: {exc}")
+        return {"broadcasted": False, "reason": str(exc)}
 
 
 def derive_aes_key(key_input: str) -> bytes:
@@ -195,7 +303,9 @@ async def promote_purgatory_to_heaven(
     db: AsyncSession,
     purgatory_row: dict,
     sms_transaction_id: str,
-    sms_amount: Decimal
+    sms_amount: Decimal,
+    approval_mode: str = "auto_approval",
+    actor: str = "system",
 ) -> dict:
     """
     Transfers a bid from Purgatory into the permanent Heaven table (bids).
@@ -207,42 +317,46 @@ async def promote_purgatory_to_heaven(
     purgatory_id = purgatory_row["purgatory_id"]
 
     # 1. Issue verified ticket
+    gen_ticket_id = str(uuid.uuid4())
     ticket_res = await db.execute(
         text("""
             INSERT INTO tickets (
-                provider, transaction_id, item_id, user_id, amount_etb, status, used_at
+                ticket_id, provider, transaction_id, item_id, user_id, amount_etb, status, used_at
             )
             VALUES (
-                'telebirr', :tx_id, :item_id, :user_id, :amount, 'used', CURRENT_TIMESTAMP
+                :tid, 'telebirr', :tx_id, :item_id, :user_id, :amount, 'used', CURRENT_TIMESTAMP
             )
             ON CONFLICT (transaction_id) DO UPDATE SET status = 'used'
             RETURNING ticket_id
         """),
         {
+            "tid": gen_ticket_id,
             "tx_id": sms_transaction_id.strip().upper(),
-            "item_id": item_id,
+            "item_id": str(item_id),
             "user_id": user_id,
             "amount": float(sms_amount)
         }
     )
-    ticket_id = ticket_res.scalar()
+    ticket_id = ticket_res.scalar() or gen_ticket_id
 
     # 2. Insert into Heaven (bids table)
+    gen_bid_id = str(uuid.uuid4())
     try:
         bid_res = await db.execute(
             text("""
-                INSERT INTO bids (item_id, user_id, bid_amount, ticket_id)
-                VALUES (:item_id, :user_id, :bid_amount, :ticket_id)
+                INSERT INTO bids (bid_id, item_id, user_id, bid_amount, ticket_id)
+                VALUES (:bid_id, :item_id, :user_id, :bid_amount, :ticket_id)
                 RETURNING bid_id
             """),
             {
-                "item_id": item_id,
+                "bid_id": gen_bid_id,
+                "item_id": str(item_id),
                 "user_id": user_id,
                 "bid_amount": float(bid_amount),
-                "ticket_id": ticket_id
+                "ticket_id": str(ticket_id)
             }
         )
-        bid_id = bid_res.scalar()
+        bid_id = bid_res.scalar() or gen_bid_id
     except Exception as e:
         if "idx_unique_user_item_bid" in str(e):
             # Same user bid duplicate amount.
@@ -261,27 +375,44 @@ async def promote_purgatory_to_heaven(
         {"purgatory_id": purgatory_id}
     )
 
-    # 4. Notify bidder via Telegram Bot if available
+    # 4. Notify bidder via Telegram Bot with standard user-facing terms
+    item_title = "Auction Item"
+    item_info = await db.execute(
+        text("SELECT title FROM items WHERE item_id = :item_id"),
+        {"item_id": item_id}
+    )
+    item_title = item_info.scalar() or "Auction Item"
+
     if bot:
         try:
-            item_info = await db.execute(
-                text("SELECT title FROM items WHERE item_id = :item_id"),
-                {"item_id": item_id}
-            )
-            item_title = item_info.scalar() or "Auction Item"
             await bot.send_message(
                 chat_id=user_id,
                 text=(
-                    f"**PAYMENT CONFIRMED (HEAVEN REACHED)**\n\n"
-                    f"Telebirr Txn: `{sms_transaction_id}`\n"
+                    f"**Payment Confirmed**\n\n"
+                    f"Telebirr Reference: `{sms_transaction_id}`\n"
                     f"Item: **{item_title}**\n"
-                    f"Your bid of **{bid_amount:.2f} ETB** is now confirmed in the auction!\n\n"
-                    f"Status: Active in Heaven"
+                    f"Your bid of **{bid_amount:.2f} ETB** is now confirmed and active in the auction."
                 ),
                 parse_mode="Markdown"
             )
         except Exception as e:
             logger.warning(f"Could not send bot notification to user {user_id}: {e}")
+
+    await log_activity(
+        db,
+        event_type=approval_mode,
+        actor=actor,
+        summary=f"Bid {bid_amount:.2f} ETB confirmed for '{item_title}' (Txn: {sms_transaction_id})",
+        details={
+            "purgatory_id": str(purgatory_id),
+            "bid_id": str(bid_id) if bid_id else None,
+            "user_id": user_id,
+            "item_id": str(item_id),
+            "transaction_id": sms_transaction_id,
+            "amount_etb": float(sms_amount),
+            "bid_amount": float(bid_amount),
+        },
+    )
 
     return {
         "status": "promoted_to_heaven",
@@ -367,7 +498,14 @@ async def reconcile_sms_with_purgatory(
 
     if purgatory_row:
         logger.info(f"MATCH FOUND: SMS {clean_tx} matches Purgatory {purgatory_row['purgatory_id']}")
-        promotion = await promote_purgatory_to_heaven(db, purgatory_row, clean_tx, sms_amount)
+        promotion = await promote_purgatory_to_heaven(
+            db,
+            purgatory_row,
+            clean_tx,
+            sms_amount,
+            approval_mode="auto_approval",
+            actor="sms_reconciler",
+        )
         # Update sms record
         await db.execute(
             text("""

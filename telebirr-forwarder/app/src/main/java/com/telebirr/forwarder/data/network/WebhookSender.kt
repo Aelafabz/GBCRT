@@ -2,6 +2,9 @@ package com.telebirr.forwarder.data.network
 
 import com.google.gson.Gson
 import com.telebirr.forwarder.data.local.ForwarderSettings
+import com.telebirr.forwarder.data.model.ComplaintsResponse
+import com.telebirr.forwarder.data.model.ResolveComplaintRequest
+import com.telebirr.forwarder.data.model.ResolveComplaintResponse
 import com.telebirr.forwarder.data.model.WebhookPayload
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -10,6 +13,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
+import java.net.URI
 import java.util.concurrent.TimeUnit
 
 sealed class SendResult {
@@ -31,6 +35,32 @@ class WebhookSender {
     private val gson = Gson()
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
+    companion object {
+        /**
+         * Derives the backend base URL (e.g. https://abc.trycloudflare.com) from any configured webhookUrl.
+         */
+        fun deriveBaseUrl(webhookUrl: String): String {
+            val trimmed = webhookUrl.trim().trimEnd('/')
+            return try {
+                val uri = URI(trimmed)
+                val portPart = if (uri.port != -1) ":${uri.port}" else ""
+                "${uri.scheme}://${uri.host}$portPart"
+            } catch (_: Exception) {
+                trimmed
+                    .removeSuffix("/api/telebirr/webhook")
+                    .removeSuffix("/api/telebirr-webhook")
+            }
+        }
+
+        fun isHostUnreachableResult(result: SendResult): Boolean {
+            return when (result) {
+                is SendResult.NetworkError -> true
+                is SendResult.ServerError -> result.httpCode in setOf(502, 503, 504, 530)
+                else -> false
+            }
+        }
+    }
+
     suspend fun sendPayload(payload: WebhookPayload, settings: ForwarderSettings): SendResult {
         return withContext(Dispatchers.IO) {
             val jsonString = gson.toJson(payload)
@@ -43,6 +73,70 @@ class WebhookSender {
             val testJson = """{"event":"ping_test","timestamp":${System.currentTimeMillis()},"app":"TelebirrForwarder"}"""
             sendJson(settings.webhookUrl, testJson, settings.authToken, settings.customHeaderKey, settings.customHeaderValue)
         }
+    }
+
+    suspend fun fetchComplaints(settings: ForwarderSettings, status: String = "all"): Result<ComplaintsResponse> =
+        withContext(Dispatchers.IO) {
+            val baseUrl = deriveBaseUrl(settings.webhookUrl)
+            if (!baseUrl.startsWith("http://") && !baseUrl.startsWith("https://")) {
+                return@withContext Result.failure(IllegalArgumentException("Invalid server URL"))
+            }
+            val url = "$baseUrl/api/telebirr/mobile/complaints?status=$status"
+            val req = applyAuthHeaders(Request.Builder().url(url).get(), settings).build()
+            try {
+                client.newCall(req).execute().use { resp ->
+                    val body = resp.body?.string() ?: "{}"
+                    if (!resp.isSuccessful) {
+                        return@withContext Result.failure(IOException("HTTP ${resp.code}: $body"))
+                    }
+                    val parsed = gson.fromJson(body, ComplaintsResponse::class.java)
+                    Result.success(parsed)
+                }
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    suspend fun resolveComplaint(
+        settings: ForwarderSettings,
+        complaintId: String,
+        action: String,
+        transactionId: String?,
+        resolutionNotes: String?
+    ): Result<ResolveComplaintResponse> = withContext(Dispatchers.IO) {
+        val baseUrl = deriveBaseUrl(settings.webhookUrl)
+        val url = "$baseUrl/api/telebirr/mobile/complaints/$complaintId/resolve"
+        val payload = ResolveComplaintRequest(
+            action = action,
+            transactionId = transactionId?.trim()?.takeIf { it.isNotEmpty() },
+            resolutionNotes = resolutionNotes?.trim()?.takeIf { it.isNotEmpty() }
+        )
+        val body = gson.toJson(payload).toRequestBody(jsonMediaType)
+        val req = applyAuthHeaders(Request.Builder().url(url).post(body), settings).build()
+        try {
+            client.newCall(req).execute().use { resp ->
+                val respBody = resp.body?.string() ?: "{}"
+                if (!resp.isSuccessful) {
+                    return@withContext Result.failure(IOException("HTTP ${resp.code}: $respBody"))
+                }
+                val parsed = gson.fromJson(respBody, ResolveComplaintResponse::class.java)
+                Result.success(parsed)
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    private fun applyAuthHeaders(builder: Request.Builder, settings: ForwarderSettings): Request.Builder {
+        builder.addHeader("User-Agent", "TelebirrForwarder-Android/1.0")
+        if (settings.authToken.isNotBlank()) {
+            val token = settings.authToken
+            builder.addHeader("Authorization", if (token.startsWith("Bearer ", ignoreCase = true)) token else "Bearer $token")
+        }
+        if (settings.customHeaderKey.isNotBlank() && settings.customHeaderValue.isNotBlank()) {
+            builder.addHeader(settings.customHeaderKey, settings.customHeaderValue)
+        }
+        return builder
     }
 
     private fun sendJson(
@@ -87,9 +181,9 @@ class WebhookSender {
         } catch (e: IOException) {
             val msg = e.localizedMessage ?: e.message ?: "Network connection failed"
             val isOffline = msg.contains("failed to connect", ignoreCase = true) ||
-                    msg.contains("unable to resolve host", ignoreCase = true) ||
-                    msg.contains("network is unreachable", ignoreCase = true) ||
-                    msg.contains("timeout", ignoreCase = true)
+                msg.contains("unable to resolve host", ignoreCase = true) ||
+                msg.contains("network is unreachable", ignoreCase = true) ||
+                msg.contains("timeout", ignoreCase = true)
             SendResult.NetworkError(msg, isOffline)
         } catch (e: Exception) {
             SendResult.NetworkError(e.localizedMessage ?: "Unexpected error", false)

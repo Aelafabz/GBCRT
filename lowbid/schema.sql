@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS items (
     item_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     title VARCHAR(255) NOT NULL,
     description TEXT,
+    image_url TEXT,
     channel_post_id BIGINT,
     status auction_status DEFAULT 'active',
     deadline TIMESTAMP WITH TIME ZONE NOT NULL,
@@ -105,12 +106,14 @@ CREATE TABLE IF NOT EXISTS bids_purgatory (
     complaint_at TIMESTAMP WITH TIME ZONE,
     complaint_notes TEXT,
     manual_eval_status VARCHAR(50) DEFAULT 'pending', -- 'pending', 'under_review', 'approved', 'rejected'
+    idempotency_key VARCHAR(100),
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE INDEX IF NOT EXISTS idx_purgatory_status ON bids_purgatory (status);
 CREATE INDEX IF NOT EXISTS idx_purgatory_tx_id ON bids_purgatory (claimed_tx_id);
 CREATE INDEX IF NOT EXISTS idx_purgatory_phone ON bids_purgatory (telebirr_phone);
+CREATE INDEX IF NOT EXISTS idx_purgatory_idempotency ON bids_purgatory (user_id, idempotency_key);
 
 -- HELL: Unconfirmed bids after auction close. Held 30 days for customer complaints, then terminated
 CREATE TABLE IF NOT EXISTS bids_hell (
@@ -133,3 +136,49 @@ CREATE TABLE IF NOT EXISTS bids_hell (
 
 CREATE INDEX IF NOT EXISTS idx_hell_status ON bids_hell (status);
 CREATE INDEX IF NOT EXISTS idx_hell_deadline ON bids_hell (complaint_deadline, status);
+
+-- Unified Customer Complaints (displayed on Mobile App Complaints Tab & Dashboard)
+CREATE TABLE IF NOT EXISTS complaints (
+    complaint_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id BIGINT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    purgatory_id UUID,
+    hell_id UUID,
+    item_id UUID,
+    telebirr_phone VARCHAR(50) NOT NULL,
+    telebirr_name VARCHAR(255),
+    claimed_tx_id VARCHAR(150),
+    claimed_amount NUMERIC(10, 2),
+    bid_amount NUMERIC(10, 2),
+    notes TEXT NOT NULL,
+    status VARCHAR(50) DEFAULT 'open', -- 'open', 'resolved_approved', 'resolved_rejected'
+    resolution_notes TEXT,
+    resolved_by VARCHAR(100),
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    resolved_at TIMESTAMP WITH TIME ZONE
+);
+
+CREATE INDEX IF NOT EXISTS idx_complaints_status ON complaints (status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_complaints_user ON complaints (user_id);
+
+-- Activity & Audit Monitor
+CREATE TABLE IF NOT EXISTS activity_logs (
+    log_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    event_type VARCHAR(80) NOT NULL,
+    actor VARCHAR(120) DEFAULT 'system',
+    summary TEXT NOT NULL,
+    details TEXT,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_activity_created ON activity_logs (created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_activity_type ON activity_logs (event_type);
+
+-- Server Uptime / Downtime Session Tracking
+CREATE TABLE IF NOT EXISTS server_sessions (
+    session_id VARCHAR(100) PRIMARY KEY,
+    started_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    last_heartbeat_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    stopped_at TIMESTAMP WITH TIME ZONE,
+    downtime_seconds INTEGER DEFAULT 0,
+    status VARCHAR(50) DEFAULT 'running'
+);

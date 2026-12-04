@@ -1,9 +1,9 @@
 package com.telebirr.forwarder.data.crypto
 
-import android.util.Base64
 import com.google.gson.annotations.SerializedName
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -34,7 +34,7 @@ object CryptoManager {
     fun generateKeyBase64(): String {
         val keyBytes = ByteArray(32)
         secureRandom.nextBytes(keyBytes)
-        return Base64.encodeToString(keyBytes, Base64.NO_WRAP)
+        return Base64.getEncoder().encodeToString(keyBytes)
     }
 
     /**
@@ -45,7 +45,7 @@ object CryptoManager {
     private fun deriveKey(keyInput: String): SecretKeySpec {
         val trimmed = keyInput.trim()
         val keyBytes = try {
-            val decoded = Base64.decode(trimmed, Base64.DEFAULT)
+            val decoded = Base64.getDecoder().decode(trimmed)
             if (decoded.size == 32) decoded else sha256(trimmed.toByteArray(Charsets.UTF_8))
         } catch (e: Exception) {
             sha256(trimmed.toByteArray(Charsets.UTF_8))
@@ -75,8 +75,8 @@ object CryptoManager {
 
         return EncryptedEnvelope(
             algorithm = "AES-256-GCM",
-            iv = Base64.encodeToString(iv, Base64.NO_WRAP),
-            ciphertext = Base64.encodeToString(cipherBytes, Base64.NO_WRAP)
+            iv = Base64.getEncoder().encodeToString(iv),
+            ciphertext = Base64.getEncoder().encodeToString(cipherBytes)
         )
     }
 
@@ -85,8 +85,8 @@ object CryptoManager {
      */
     fun decrypt(envelope: EncryptedEnvelope, keyInput: String): String {
         val secretKey = deriveKey(keyInput)
-        val iv = Base64.decode(envelope.iv, Base64.DEFAULT)
-        val cipherBytes = Base64.decode(envelope.ciphertext, Base64.DEFAULT)
+        val iv = Base64.getDecoder().decode(envelope.iv.trim())
+        val cipherBytes = Base64.getDecoder().decode(envelope.ciphertext.trim())
 
         val cipher = Cipher.getInstance(TRANSFORMATION)
         val spec = GCMParameterSpec(GCM_TAG_LENGTH, iv)

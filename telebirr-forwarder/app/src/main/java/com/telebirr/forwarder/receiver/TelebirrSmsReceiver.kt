@@ -12,6 +12,7 @@ import com.telebirr.forwarder.data.local.AppDatabase
 import com.telebirr.forwarder.data.local.PreferencesManager
 import com.telebirr.forwarder.data.model.QueueStatus
 import com.telebirr.forwarder.data.model.QueuedMessageEntity
+import com.telebirr.forwarder.service.ForwarderForegroundService
 import com.telebirr.forwarder.worker.WorkScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -92,8 +93,9 @@ class TelebirrSmsReceiver : BroadcastReceiver() {
                 val database = AppDatabase.getDatabase(context)
                 database.queuedMessageDao().insert(entity)
 
-                // Trigger immediate forward worker
+                // Trigger immediate forward worker & foreground service
                 WorkScheduler.enqueueImmediate(context)
+                ForwarderForegroundService.triggerImmediateSync(context)
 
                 // Show notification to user
                 val parsed = parseResult.transaction

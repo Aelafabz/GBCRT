@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.util.Log
+import com.telebirr.forwarder.service.ForwarderForegroundService
 import com.telebirr.forwarder.worker.WorkScheduler
 
 class BootReceiver : BroadcastReceiver() {
@@ -15,6 +16,7 @@ class BootReceiver : BroadcastReceiver() {
             Log.i("BootReceiver", "Device rebooted. Rescheduling Telebirr forwarder queue sync.")
             WorkScheduler.enqueueImmediate(context)
             WorkScheduler.schedulePeriodicBackup(context)
+            ForwarderForegroundService.startService(context)
         }
     }
 }

@@ -13,8 +13,15 @@ _ENV_PATH = os.path.join(
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 BOT_USERNAME = os.getenv("BOT_USERNAME", "")
 CHANNEL_ID = int(os.getenv("CHANNEL_ID", "0"))
+PRIVATE_URL_CHANNEL_ID = int(os.getenv("PRIVATE_URL_CHANNEL_ID", "0") or "0")
+URL_BROADCAST_BOT_TOKEN = os.getenv("URL_BROADCAST_BOT_TOKEN", "") or BOT_TOKEN
 PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "http://localhost:8000").rstrip("/")
 WEBAPP_URL = os.getenv("WEBAPP_URL", f"{PUBLIC_BASE_URL}/webapp/index.html")
+UPLOAD_DIR = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "uploads",
+)
+os.makedirs(UPLOAD_DIR, exist_ok=True)
 
 _runtime_public_base_url: Optional[str] = None
 _runtime_webapp_url: Optional[str] = None

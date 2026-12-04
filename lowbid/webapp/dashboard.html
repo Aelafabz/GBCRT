@@ -3,11 +3,12 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Telebirr Forwarder & Bidding Realms Dashboard</title>
+  <title>Gibi Chereta Admin Dashboard — Realms, Auctions & Activity Monitor</title>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
   <style>
     :root {
       --bg: #0b1120;
+      --sidebar-bg: #0f172a;
       --card-bg: #1e293b;
       --card-border: #334155;
       --primary: #005bac;
@@ -24,24 +25,65 @@
       font-family: 'Inter', -apple-system, sans-serif;
       background: var(--bg);
       color: var(--text);
-      padding: 24px;
       line-height: 1.5;
+      min-height: 100vh;
     }
-    .header {
+
+    /* Top Navigation Bar */
+    .topbar {
+      background: var(--sidebar-bg);
+      border-bottom: 1px solid var(--card-border);
+      padding: 14px 24px;
       display: flex;
       justify-content: space-between;
       align-items: center;
-      margin-bottom: 24px;
       flex-wrap: wrap;
-      gap: 16px;
+      gap: 14px;
+      position: sticky;
+      top: 0;
+      z-index: 40;
     }
-    .header h1 {
-      font-size: 24px;
-      font-weight: 800;
+    .brand {
       display: flex;
       align-items: center;
       gap: 12px;
     }
+    .brand h1 {
+      font-size: 19px;
+      font-weight: 800;
+      letter-spacing: -0.2px;
+    }
+    .nav-pages {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .page-btn {
+      padding: 8px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--card-border);
+      background: #162033;
+      color: var(--text-muted);
+      font-weight: 600;
+      font-size: 13px;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .page-btn:hover { color: #fff; border-color: #475569; }
+    .page-btn.active {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #fff;
+    }
+
+    .container {
+      max-width: 1380px;
+      margin: 0 auto;
+      padding: 22px 24px;
+    }
+    .page-view { display: none; }
+    .page-view.active { display: block; }
+
     .badge {
       display: inline-flex;
       align-items: center;
@@ -53,26 +95,32 @@
     }
     .badge-online { background: rgba(16, 185, 129, 0.2); color: var(--heaven); border: 1px solid var(--heaven); }
     .badge-offline { background: rgba(239, 68, 68, 0.2); color: var(--hell); border: 1px solid var(--hell); }
-    .badge-purgatory { background: rgba(245, 158, 11, 0.2); color: var(--purgatory); }
-    .badge-heaven { background: rgba(16, 185, 129, 0.2); color: var(--heaven); }
-    .badge-hell { background: rgba(239, 68, 68, 0.2); color: var(--hell); }
-    
+    .badge-info { background: rgba(56, 189, 248, 0.15); color: var(--cyan); border: 1px solid rgba(56, 189, 248, 0.4); }
+
     .grid-top {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
       gap: 16px;
-      margin-bottom: 24px;
+      margin-bottom: 20px;
+    }
+    .grid-2col {
+      display: grid;
+      grid-template-columns: 1.25fr 1fr;
+      gap: 20px;
+    }
+    @media (max-width: 920px) {
+      .grid-2col { grid-template-columns: 1fr; }
     }
     .card {
       background: var(--card-bg);
       border: 1px solid var(--card-border);
       border-radius: 12px;
       padding: 18px;
+      margin-bottom: 18px;
     }
-    .stat-label { font-size: 13px; color: var(--text-muted); font-weight: 500; }
-    .stat-val { font-size: 28px; font-weight: 800; margin-top: 4px; }
-    
-    /* Channel Selector Card */
+    .stat-label { font-size: 12px; color: var(--text-muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.4px; }
+    .stat-val { font-size: 26px; font-weight: 800; margin-top: 4px; }
+
     .channel-box {
       background: #131d2e;
       border: 1px solid #29384d;
@@ -91,6 +139,7 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
+      gap: 8px;
       margin-top: 8px;
     }
     .btn {
@@ -105,260 +154,599 @@
       gap: 6px;
       transition: opacity 0.2s;
     }
-    .btn:hover { opacity: 0.9; }
+    .btn:hover:not(:disabled) { opacity: 0.9; }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
     .btn-primary { background: var(--primary); color: #fff; }
     .btn-secondary { background: var(--secondary); color: #fff; }
-    .btn-copy { background: #334155; color: #fff; font-size: 11px; padding: 4px 8px; }
-    .btn-sm { padding: 4px 10px; font-size: 12px; }
+    .btn-success { background: var(--heaven); color: #052e16; }
+    .btn-danger { background: var(--hell); color: #fff; }
+    .btn-copy { background: #334155; color: #fff; font-size: 11px; padding: 5px 9px; }
+    .btn-sm { padding: 5px 10px; font-size: 12px; }
 
-    /* Tabs */
     .tabs {
       display: flex;
       gap: 8px;
       border-bottom: 1px solid var(--card-border);
       margin-bottom: 16px;
+      flex-wrap: wrap;
     }
     .tab-btn {
-      padding: 10px 18px;
+      padding: 10px 16px;
       background: transparent;
       border: none;
       color: var(--text-muted);
       font-weight: 600;
-      font-size: 14px;
+      font-size: 13px;
       cursor: pointer;
       border-bottom: 2px solid transparent;
     }
-    .tab-btn.active {
-      color: #fff;
-      border-bottom-color: var(--secondary);
-    }
+    .tab-btn.active { color: #fff; border-bottom-color: var(--secondary); }
 
-    /* Tables */
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    th { text-align: left; padding: 10px; color: var(--text-muted); border-bottom: 1px solid var(--card-border); }
-    td { padding: 12px 10px; border-bottom: 1px solid #233044; }
+    th { text-align: left; padding: 10px; color: var(--text-muted); border-bottom: 1px solid var(--card-border); font-size: 12px; }
+    td { padding: 11px 10px; border-bottom: 1px solid #233044; vertical-align: middle; }
     tr:hover { background: rgba(255, 255, 255, 0.02); }
 
-    .tag { padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 700; }
+    .tag { padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 700; display: inline-block; }
     .tag-matched { background: rgba(16, 185, 129, 0.2); color: var(--heaven); }
     .tag-unmatched { background: rgba(245, 158, 11, 0.2); color: var(--purgatory); }
     .tag-disputed { background: rgba(239, 68, 68, 0.2); color: var(--hell); }
+    .tag-cyan { background: rgba(56, 189, 248, 0.18); color: var(--cyan); }
 
-    /* Simulation modal / form */
-    .form-row { display: flex; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
-    .form-row input, .form-row select {
-      flex: 1;
-      padding: 8px 12px;
+    label.field-label {
+      display: block;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+      margin-top: 12px;
+      margin-bottom: 5px;
+    }
+    input[type="text"], input[type="number"], input[type="datetime-local"], select, textarea {
+      width: 100%;
+      padding: 10px 12px;
       background: #131d2e;
       border: 1px solid var(--card-border);
-      border-radius: 6px;
+      border-radius: 8px;
       color: #fff;
       font-size: 13px;
+      font-family: inherit;
+    }
+    .form-row { display: flex; gap: 10px; margin-top: 10px; flex-wrap: wrap; align-items: center; }
+    .preset-row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+    .preset-pill {
+      padding: 5px 10px;
+      background: #131d2e;
+      border: 1px solid var(--card-border);
+      color: var(--text-muted);
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .preset-pill.active, .preset-pill:hover {
+      border-color: var(--secondary);
+      color: #fff;
+      background: rgba(245, 130, 32, 0.15);
+    }
+
+    /* Telegram Channel Post Preview */
+    .tg-preview {
+      background: #17212b;
+      border: 1px solid #2b3a4a;
+      border-radius: 12px;
+      overflow: hidden;
+      max-width: 400px;
+    }
+    .tg-preview img {
+      width: 100%;
+      max-height: 220px;
+      object-fit: cover;
+      display: none;
+    }
+    .tg-preview-body { padding: 14px; font-size: 13px; }
+    .tg-preview-btn {
+      margin: 0 14px 14px 14px;
+      background: #2b5278;
+      color: #fff;
+      text-align: center;
+      padding: 9px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    /* Modal */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(2, 6, 23, 0.75);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+      padding: 20px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal-box {
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 14px;
+      max-width: 780px;
+      width: 100%;
+      max-height: 85vh;
+      overflow-y: auto;
+      padding: 20px;
+    }
+    .thumb {
+      width: 48px;
+      height: 48px;
+      border-radius: 8px;
+      object-fit: cover;
+      border: 1px solid var(--card-border);
+      background: #0f172a;
     }
   </style>
 </head>
 <body>
 
-  <div class="header">
-    <div>
-      <h1>
-        <span>Telebirr Forwarder & Realms Dashboard</span>
-      </h1>
-      <p style="color: var(--text-muted); font-size: 14px; margin-top: 4px;">
-        Real-time telemetry, SMS match engine, and Purgatory &rarr; Heaven &rarr; Hell pipeline.
-      </p>
-    </div>
-    <div style="display: flex; gap: 10px; align-items: center;">
+  <header class="topbar">
+    <div class="brand">
+      <h1>Gibi Chereta Admin</h1>
       <span id="phone-status-badge" class="badge badge-offline">Phone Forwarder Offline</span>
-      <button class="btn btn-secondary" onclick="fetchDashboardData()">Refresh</button>
-    </div>
-  </div>
-
-  <!-- Real-time Counters -->
-  <div class="grid-top">
-    <div class="card" style="border-left: 4px solid var(--purgatory);">
-      <div class="stat-label">⏳ PURGATORY (Awaiting Match)</div>
-      <div class="stat-val" id="count-purgatory" style="color: var(--purgatory);">0</div>
-      <div style="font-size: 12px; color: var(--text-muted); margin-top: 4px;">Transfers to Hell after auction close</div>
-    </div>
-    <div class="card" style="border-left: 4px solid var(--heaven);">
-      <div class="stat-label">✨ HEAVEN (Permanent Verified Bids)</div>
-      <div class="stat-val" id="count-heaven" style="color: var(--heaven);">0</div>
-      <div style="font-size: 12px; color: var(--text-muted); margin-top: 4px;">Lowest unique bid winner pool</div>
-    </div>
-    <div class="card" style="border-left: 4px solid var(--hell);">
-      <div class="stat-label">🔥 HELL (Unconfirmed Expired)</div>
-      <div class="stat-val" id="count-hell" style="color: var(--hell);">0</div>
-      <div style="font-size: 12px; color: var(--text-muted); margin-top: 4px;">30-day customer dispute window</div>
-    </div>
-    <div class="card" style="border-left: 4px solid var(--cyan);">
-      <div class="stat-label">📨 TOTAL SMS RECEIVED FROM PHONE</div>
-      <div class="stat-val" id="count-sms" style="color: var(--cyan);">0</div>
-      <div style="font-size: 12px; color: var(--text-muted); margin-top: 4px;">Delivered via encrypted webhook</div>
-    </div>
-  </div>
-
-  <!-- Channel & Environment Selector Card -->
-  <div class="card" style="margin-bottom: 24px;">
-    <h3 style="font-size: 16px; font-weight: 700; margin-bottom: 6px;">
-      📡 Connection Channel & Environment Configuration
-    </h3>
-    <p style="font-size: 13px; color: var(--text-muted);">
-      Select how your Android phone connects to this server. Currently testing? Choose <b>Local Network</b> to connect over Wi-Fi.
-    </p>
-
-    <div class="form-row" style="align-items: center; margin-top: 14px;">
-      <label style="font-size: 13px; font-weight: 600;">Active Channel:</label>
-      <select id="channel-select" onchange="changeChannel()" style="max-width: 320px;">
-        <option value="local_network">Local Network (Wi-Fi / LAN)</option>
-        <option value="emulator">Android Studio Emulator (10.0.2.2)</option>
-        <option value="production">Production Public URL</option>
-      </select>
+      <span id="uptime-pill" class="badge badge-info">Uptime: 0s</span>
     </div>
 
-    <div class="channel-box">
-      <div style="display: flex; justify-content: space-between; align-items: center;">
-        <span style="font-size: 12px; color: var(--text-muted); font-weight: 600;">ENTER THIS URL IN YOUR ANDROID APP SETTINGS:</span>
-        <span id="channel-name-badge" class="badge" style="background: #334155;">Local Network</span>
-      </div>
-      <div class="endpoint-url">
-        <span id="active-endpoint-text">Loading...</span>
-        <button class="btn btn-copy" onclick="copyEndpoint()">Copy URL</button>
-      </div>
+    <nav class="nav-pages">
+      <button class="page-btn active" id="nav-overview" onclick="switchPage('overview')">Realms &amp; Operations</button>
+      <button class="page-btn" id="nav-post" onclick="switchPage('post')">Post Bid / Auction</button>
+      <button class="page-btn" id="nav-auctions" onclick="switchPage('auctions')">View Bids &amp; Auctions</button>
+      <button class="page-btn" id="nav-activity" onclick="switchPage('activity')">Activity &amp; Uptime</button>
+      <button class="btn btn-secondary btn-sm" onclick="refreshCurrentPage()">Refresh</button>
+    </nav>
+  </header>
 
-      <div style="margin-top: 10px; display: flex; justify-content: space-between; align-items: center; font-size: 12px;">
-        <span style="color: var(--text-muted);">
-          Encryption: <b>AES-256-GCM</b> | Key: <code id="active-key-text" style="color: #6ee7b7;">telebirr-secret-encryption-key-2026!</code>
-        </span>
-        <button class="btn btn-copy" onclick="copyKey()">Copy Key</button>
-      </div>
-    </div>
-  </div>
+  <main class="container">
 
-  <!-- Main Content Tabs -->
-  <div class="card">
-    <div class="tabs">
-      <button class="tab-btn active" onclick="switchTab('purgatory')">⏳ Purgatory (<span id="tab-count-purg">0</span>)</button>
-      <button class="tab-btn" onclick="switchTab('sms')">📨 Phone SMS Payments (<span id="tab-count-sms">0</span>)</button>
-      <button class="tab-btn" onclick="switchTab('hell')">🔥 Hell (<span id="tab-count-hell">0</span>)</button>
-      <button class="tab-btn" onclick="switchTab('simulate')">🧪 Simulator Tool</button>
-    </div>
-
-    <!-- PURGATORY TAB -->
-    <div id="tab-purgatory" class="tab-content">
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
-        <p style="font-size: 13px; color: var(--text-muted);">
-          Bids waiting for SMS confirmation from phone forwarder. Bids older than 10 minutes can have complaints filed or be manually matched.
-        </p>
-      </div>
-      <div style="overflow-x: auto;">
-        <table>
-          <thead>
-            <tr>
-              <th>Bidder</th>
-              <th>Telebirr Phone</th>
-              <th>Item</th>
-              <th>Bid (Heaven)</th>
-              <th>Claimed Txn</th>
-              <th>Waiting Time</th>
-              <th>Status</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody id="purgatory-table-body">
-            <tr><td colspan="8" style="text-align: center; color: var(--text-muted); padding: 20px;">No bids in Purgatory. All verified in Heaven!</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-
-    <!-- SMS PAYMENTS TAB -->
-    <div id="tab-sms" class="tab-content" style="display: none;">
-      <div style="overflow-x: auto;">
-        <table>
-          <thead>
-            <tr>
-              <th>Received At</th>
-              <th>Transaction ID</th>
-              <th>Amount (ETB)</th>
-              <th>Payer Phone</th>
-              <th>Payer Name</th>
-              <th>Match Status</th>
-              <th>Raw SMS</th>
-            </tr>
-          </thead>
-          <tbody id="sms-table-body">
-            <tr><td colspan="7" style="text-align: center; color: var(--text-muted); padding: 20px;">No incoming SMS recorded yet.</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-
-    <!-- HELL TAB -->
-    <div id="tab-hell" class="tab-content" style="display: none;">
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
-        <p style="font-size: 13px; color: var(--text-muted);">
-          Transactions that remained unconfirmed after auction closed. Kept for <b>30 days</b> for customer dispute evaluation, then terminated.
-        </p>
-      </div>
-      <div style="overflow-x: auto;">
-        <table>
-          <thead>
-            <tr>
-              <th>Bidder Phone</th>
-              <th>Item</th>
-              <th>Bid Amount</th>
-              <th>Claimed Txn</th>
-              <th>Moved to Hell</th>
-              <th>30-Day Deadline</th>
-              <th>Status</th>
-              <th>Dispute Notes</th>
-            </tr>
-          </thead>
-          <tbody id="hell-table-body">
-            <tr><td colspan="8" style="text-align: center; color: var(--text-muted); padding: 20px;">No records in Hell.</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-
-    <!-- SIMULATOR TAB -->
-    <div id="tab-simulate" class="tab-content" style="display: none;">
-      <div style="max-width: 550px;">
-        <h4 style="font-size: 15px; margin-bottom: 8px;">Simulate Phone SMS Forwarding</h4>
-        <p style="font-size: 13px; color: var(--text-muted); margin-bottom: 14px;">
-          Test the entire pipeline in local testing without needing physical telecom SMS messages.
-        </p>
-        <div style="display: flex; flex-direction: column; gap: 10px;">
-          <div>
-            <label style="font-size: 12px; color: var(--text-muted);">Transaction ID:</label>
-            <input type="text" id="sim-tx" value="CC49O55U1N" style="width: 100%; padding: 8px; background: #131d2e; border: 1px solid var(--card-border); color: #fff; border-radius: 6px;">
-          </div>
-          <div>
-            <label style="font-size: 12px; color: var(--text-muted);">Amount (ETB):</label>
-            <input type="number" id="sim-amount" value="50.00" style="width: 100%; padding: 8px; background: #131d2e; border: 1px solid var(--card-border); color: #fff; border-radius: 6px;">
-          </div>
-          <div>
-            <label style="font-size: 12px; color: var(--text-muted);">Payer Phone Number:</label>
-            <input type="text" id="sim-phone" value="0911223344" style="width: 100%; padding: 8px; background: #131d2e; border: 1px solid var(--card-border); color: #fff; border-radius: 6px;">
-          </div>
-          <div>
-            <label style="font-size: 12px; color: var(--text-muted);">Payer Name:</label>
-            <input type="text" id="sim-name" value="ABEBE KEBEDE" style="width: 100%; padding: 8px; background: #131d2e; border: 1px solid var(--card-border); color: #fff; border-radius: 6px;">
-          </div>
-          <button class="btn btn-primary" onclick="simulateIncomingSms()" style="margin-top: 8px; justify-content: center;">
-            🚀 Simulate & Forward to Server
-          </button>
-          <div id="sim-result" style="margin-top: 10px; font-size: 13px;"></div>
+    <!-- ============================================================ -->
+    <!-- PAGE 1: OVERVIEW / REALMS & OPERATIONS                        -->
+    <!-- ============================================================ -->
+    <section id="page-overview" class="page-view active">
+      <div class="grid-top">
+        <div class="card" style="border-left: 4px solid var(--purgatory);">
+          <div class="stat-label">Purgatory (Awaiting Match)</div>
+          <div class="stat-val" id="count-purgatory" style="color: var(--purgatory);">0</div>
+          <div style="font-size: 12px; color: var(--text-muted); margin-top: 4px;">Transfers to Hell after auction close</div>
+        </div>
+        <div class="card" style="border-left: 4px solid var(--heaven);">
+          <div class="stat-label">Heaven (Verified Bids)</div>
+          <div class="stat-val" id="count-heaven" style="color: var(--heaven);">0</div>
+          <div style="font-size: 12px; color: var(--text-muted); margin-top: 4px;">Lowest unique bid winner pool</div>
+        </div>
+        <div class="card" style="border-left: 4px solid var(--hell);">
+          <div class="stat-label">Hell (Unconfirmed Expired)</div>
+          <div class="stat-val" id="count-hell" style="color: var(--hell);">0</div>
+          <div style="font-size: 12px; color: var(--text-muted); margin-top: 4px;">30-day customer dispute window</div>
+        </div>
+        <div class="card" style="border-left: 4px solid var(--cyan);">
+          <div class="stat-label">Phone SMS Received</div>
+          <div class="stat-val" id="count-sms" style="color: var(--cyan);">0</div>
+          <div style="font-size: 12px; color: var(--text-muted); margin-top: 4px;">Open complaints: <strong id="count-open-complaints">0</strong></div>
         </div>
       </div>
-    </div>
 
+      <!-- Channel & Private URL Broadcast Card -->
+      <div class="card">
+        <h3 style="font-size: 16px; font-weight: 700; margin-bottom: 6px;">Connection Channel &amp; Private URL Broadcast</h3>
+        <p style="font-size: 13px; color: var(--text-muted);">
+          Configure how the Android phone connects and broadcasts rotating tunnel URLs to the private Telegram recovery channel.
+        </p>
+
+        <div class="form-row" style="margin-top: 14px;">
+          <label style="font-size: 13px; font-weight: 600;">Active Channel:</label>
+          <select id="channel-select" onchange="changeChannel()" style="max-width: 280px;">
+            <option value="local_network">Local Network (Wi-Fi / LAN)</option>
+            <option value="emulator">Android Studio Emulator (10.0.2.2)</option>
+            <option value="production">Production Public URL</option>
+          </select>
+          <input type="text" id="private-channel-id-input" placeholder="Private URL Channel ID (e.g. -100...)" style="max-width: 260px;">
+          <button class="btn btn-primary btn-sm" onclick="saveChannelSettings()">Save Channel ID</button>
+          <button class="btn btn-secondary btn-sm" onclick="broadcastUrlNow()">Broadcast URL Now</button>
+        </div>
+
+        <div class="channel-box">
+          <div style="display: flex; justify-content: space-between; align-items: center;">
+            <span style="font-size: 12px; color: var(--text-muted); font-weight: 600;">ACTIVE ANDROID WEBHOOK URL:</span>
+            <span id="channel-name-badge" class="badge" style="background: #334155;">Local Network</span>
+          </div>
+          <div class="endpoint-url">
+            <span id="active-endpoint-text">Loading...</span>
+            <button class="btn btn-copy" onclick="copyEndpoint()">Copy URL</button>
+          </div>
+          <div style="margin-top: 10px; display: flex; justify-content: space-between; align-items: center; font-size: 12px; flex-wrap: wrap; gap: 8px;">
+            <span style="color: var(--text-muted);">
+              AES-256-GCM Key: <code id="active-key-text" style="color: #6ee7b7;">-</code>
+            </span>
+            <span id="broadcast-status-text" style="color: var(--text-muted);">Last URL Broadcast: Never</span>
+            <button class="btn btn-copy" onclick="copyKey()">Copy Key</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Realms Tabs -->
+      <div class="card">
+        <div class="tabs">
+          <button class="tab-btn active" onclick="switchTab('purgatory', this)">Purgatory (<span id="tab-count-purg">0</span>)</button>
+          <button class="tab-btn" onclick="switchTab('sms', this)">Phone SMS Payments (<span id="tab-count-sms">0</span>)</button>
+          <button class="tab-btn" onclick="switchTab('hell', this)">Hell (<span id="tab-count-hell">0</span>)</button>
+          <button class="tab-btn" onclick="switchTab('simulate', this)">Simulator Tool</button>
+        </div>
+
+        <div id="tab-purgatory" class="tab-content">
+          <div style="overflow-x: auto;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Bidder</th>
+                  <th>Telebirr Phone</th>
+                  <th>Item</th>
+                  <th>Bid (Heaven)</th>
+                  <th>Claimed Txn</th>
+                  <th>Waiting</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="purgatory-table-body">
+                <tr><td colspan="8" style="text-align: center; color: var(--text-muted); padding: 20px;">No bids in Purgatory.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="tab-sms" class="tab-content" style="display: none;">
+          <div style="overflow-x: auto;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Received At</th>
+                  <th>Transaction ID</th>
+                  <th>Amount (ETB)</th>
+                  <th>Payer Phone</th>
+                  <th>Payer Name</th>
+                  <th>Match Status</th>
+                  <th>Raw SMS</th>
+                </tr>
+              </thead>
+              <tbody id="sms-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="tab-hell" class="tab-content" style="display: none;">
+          <div style="overflow-x: auto;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Bidder Phone</th>
+                  <th>Item</th>
+                  <th>Bid Amount</th>
+                  <th>Claimed Txn</th>
+                  <th>Moved to Hell</th>
+                  <th>30-Day Deadline</th>
+                  <th>Status</th>
+                  <th>Dispute Notes</th>
+                </tr>
+              </thead>
+              <tbody id="hell-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="tab-simulate" class="tab-content" style="display: none;">
+          <div style="max-width: 520px;">
+            <h4 style="font-size: 15px; margin-bottom: 6px;">Simulate Phone SMS Forwarding</h4>
+            <p style="font-size: 12px; color: var(--text-muted); margin-bottom: 10px;">
+              Simulate an incoming Telebirr SMS to test FCFS matching and Purgatory promotion.
+            </p>
+            <label class="field-label">Transaction ID</label>
+            <input type="text" id="sim-tx" value="CC49O55U1N">
+            <label class="field-label">Amount (ETB)</label>
+            <input type="number" id="sim-amount" value="50.00">
+            <label class="field-label">Payer Phone Number</label>
+            <input type="text" id="sim-phone" value="0911223344">
+            <label class="field-label">Payer Name</label>
+            <input type="text" id="sim-name" value="ABEBE KEBEDE">
+            <button class="btn btn-primary" onclick="simulateIncomingSms()" style="margin-top: 14px;">Simulate &amp; Forward to Server</button>
+            <div id="sim-result" style="margin-top: 10px; font-size: 13px;"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ -->
+    <!-- PAGE 2 (f.1): POST BID / AUCTION                             -->
+    <!-- ============================================================ -->
+    <section id="page-post" class="page-view">
+      <div class="grid-2col">
+        <div class="card">
+          <h2 style="font-size: 18px; font-weight: 800; margin-bottom: 4px;">Create &amp; Publish New Auction</h2>
+          <p style="font-size: 13px; color: var(--text-muted); margin-bottom: 10px;">
+            Items published here are saved to the database and forwarded directly to your Telegram channel with a deep-link bid button.
+          </p>
+
+          <label class="field-label" for="post-title">Item Name *</label>
+          <input type="text" id="post-title" placeholder="e.g. PlayStation 5 Slim Edition" oninput="updatePostPreview()">
+
+          <label class="field-label" for="post-price">Ticket Price (ETB) *</label>
+          <input type="number" id="post-price" step="0.01" min="1" value="50.00" oninput="updatePostPreview()">
+
+          <label class="field-label">Auction Duration</label>
+          <div class="preset-row">
+            <button type="button" class="preset-pill" onclick="setDurationPreset(1, this)">1 Hour</button>
+            <button type="button" class="preset-pill" onclick="setDurationPreset(6, this)">6 Hours</button>
+            <button type="button" class="preset-pill active" onclick="setDurationPreset(24, this)">24 Hours</button>
+            <button type="button" class="preset-pill" onclick="setDurationPreset(48, this)">48 Hours</button>
+            <button type="button" class="preset-pill" onclick="setDurationPreset(72, this)">72 Hours</button>
+          </div>
+          <div class="form-row">
+            <div style="flex: 1;">
+              <label class="field-label" for="post-hours">Duration (Hours)</label>
+              <input type="number" id="post-hours" step="0.5" min="0.1" max="720" value="24" oninput="updatePostPreview()">
+            </div>
+            <div style="flex: 1.4;">
+              <label class="field-label" for="post-deadline">Or Exact Closing Time (Optional)</label>
+              <input type="datetime-local" id="post-deadline" oninput="updatePostPreview()">
+            </div>
+          </div>
+
+          <label class="field-label" for="post-image-file">Item Image (Upload File or Paste URL)</label>
+          <div class="form-row" style="margin-top: 4px;">
+            <input type="file" id="post-image-file" accept="image/png,image/jpeg,image/webp,image/gif" onchange="uploadPostImage()" style="flex: 1; font-size: 12px; color: var(--text-muted);">
+            <button type="button" class="btn btn-copy" onclick="clearPostImage()">Clear Image</button>
+          </div>
+          <input type="text" id="post-image-url" placeholder="Uploaded path or https://... image URL" style="margin-top: 8px;" oninput="updatePostPreview()">
+          <div id="upload-status" style="font-size: 12px; color: var(--cyan); margin-top: 4px;"></div>
+
+          <label class="field-label" for="post-desc">Optional Description</label>
+          <textarea id="post-desc" rows="3" placeholder="Condition, specs, pickup location, or rules..." oninput="updatePostPreview()"></textarea>
+
+          <button type="button" id="publish-item-btn" class="btn btn-secondary" onclick="publishNewAuction()" style="margin-top: 16px; width: 100%; justify-content: center; padding: 12px;">
+            Publish &amp; Forward to Telegram Channel
+          </button>
+          <div id="post-result" style="margin-top: 12px; font-size: 13px;"></div>
+        </div>
+
+        <div class="card">
+          <h3 style="font-size: 15px; font-weight: 700; margin-bottom: 12px;">Telegram Channel Post Preview</h3>
+          <div class="tg-preview">
+            <img id="preview-img" alt="Item preview">
+            <div class="tg-preview-body">
+              <div style="font-weight: 800; color: #fff; margin-bottom: 6px;">NEW AUCTION</div>
+              <div><strong>Item:</strong> <span id="preview-title">PlayStation 5 Slim Edition</span></div>
+              <div id="preview-desc-wrap" style="display: none; margin-top: 4px; color: #cbd5e1;">
+                <strong>Details:</strong> <span id="preview-desc"></span>
+              </div>
+              <div style="margin-top: 6px;"><strong>Ticket Fee:</strong> <code id="preview-price">50.00 ETB</code></div>
+              <div><strong>Closes:</strong> <code id="preview-deadline">In 24 hours</code></div>
+              <div style="margin-top: 8px; color: #94a3b8; font-size: 12px;">Tap below to place your lowest unique bid.</div>
+            </div>
+            <div class="tg-preview-btn">Place Lowest Unique Bid</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ -->
+    <!-- PAGE 3 (f.2): VIEW BIDS & AUCTIONS                           -->
+    <!-- ============================================================ -->
+    <section id="page-auctions" class="page-view">
+      <div class="grid-top">
+        <div class="card" style="border-left: 4px solid var(--cyan);">
+          <div class="stat-label">Total Auctions</div>
+          <div class="stat-val" id="auctions-total-count">0</div>
+        </div>
+        <div class="card" style="border-left: 4px solid var(--heaven);">
+          <div class="stat-label">Active Auctions</div>
+          <div class="stat-val" id="auctions-active-count" style="color: var(--heaven);">0</div>
+        </div>
+        <div class="card" style="border-left: 4px solid var(--secondary);">
+          <div class="stat-label">Total Ticket Revenue</div>
+          <div class="stat-val" id="auctions-total-revenue" style="color: var(--secondary);">0.00 ETB</div>
+        </div>
+        <div class="card" style="border-left: 4px solid var(--purgatory);">
+          <div class="stat-label">Total Verified Bids</div>
+          <div class="stat-val" id="auctions-total-bids" style="color: var(--purgatory);">0</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; flex-wrap: wrap; gap: 10px;">
+          <div>
+            <h2 style="font-size: 17px; font-weight: 800;">All Auctions &amp; Bid Summary</h2>
+            <p style="font-size: 12px; color: var(--text-muted);">Live bidder count, confirmed vs pending bids, total revenue, and remaining deadline.</p>
+          </div>
+          <select id="auction-filter-status" onchange="renderAuctionsTable()" style="max-width: 180px;">
+            <option value="all">All Statuses</option>
+            <option value="active">Active Only</option>
+            <option value="closed">Closed Only</option>
+          </select>
+        </div>
+
+        <div style="overflow-x: auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>Item</th>
+                <th>Status</th>
+                <th>Ticket Fee</th>
+                <th>Bidders</th>
+                <th>Bids (Conf / Pend)</th>
+                <th>Total Revenue</th>
+                <th>Remaining Deadline</th>
+                <th>Winner</th>
+                <th>Details</th>
+              </tr>
+            </thead>
+            <tbody id="auctions-table-body">
+              <tr><td colspan="9" style="text-align: center; color: var(--text-muted); padding: 24px;">Loading auctions...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ -->
+    <!-- PAGE 4 (f.3): ACTIVITY & SERVER UPTIME MONITOR               -->
+    <!-- ============================================================ -->
+    <section id="page-activity" class="page-view">
+      <div class="grid-top">
+        <div class="card" style="border-left: 4px solid var(--heaven);">
+          <div class="stat-label">Current Server Uptime</div>
+          <div class="stat-val" id="mon-uptime" style="color: var(--heaven);">0s</div>
+          <div style="font-size: 11px; color: var(--text-muted); margin-top: 4px;" id="mon-started-at">Started: -</div>
+        </div>
+        <div class="card" style="border-left: 4px solid var(--hell);">
+          <div class="stat-label">Recorded Downtime</div>
+          <div class="stat-val" id="mon-downtime" style="color: var(--hell);">0s</div>
+          <div style="font-size: 11px; color: var(--text-muted); margin-top: 4px;"><span id="mon-downtime-events">0</span> downtime gap(s) detected</div>
+        </div>
+        <div class="card" style="border-left: 4px solid var(--cyan);">
+          <div class="stat-label">Automatic Approvals</div>
+          <div class="stat-val" id="mon-auto-approvals" style="color: var(--cyan);">0</div>
+          <div style="font-size: 11px; color: var(--text-muted); margin-top: 4px;">Matched via Telebirr SMS engine</div>
+        </div>
+        <div class="card" style="border-left: 4px solid var(--secondary);">
+          <div class="stat-label">Manual Approvals</div>
+          <div class="stat-val" id="mon-manual-approvals" style="color: var(--secondary);">0</div>
+          <div style="font-size: 11px; color: var(--text-muted); margin-top: 4px;">Approved via Admin / Mobile App</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 10px;">
+          <div>
+            <h2 style="font-size: 17px; font-weight: 800;">System Activity Stream</h2>
+            <p style="font-size: 12px; color: var(--text-muted);">Auto &amp; manual approvals, complaints, auction lifecycle, URL broadcasts, and uptime/downtime events.</p>
+          </div>
+          <select id="activity-type-filter" onchange="fetchActivityMonitor()" style="max-width: 240px;">
+            <option value="all">All Event Types</option>
+            <option value="auto_approval">Automatic Approvals</option>
+            <option value="manual_approval">Manual Approvals</option>
+            <option value="bid_submitted">Bids Submitted</option>
+            <option value="complaint_submitted">Complaints Submitted</option>
+            <option value="complaint_resolved">Complaints Resolved</option>
+            <option value="auction_published">Auctions Published</option>
+            <option value="auction_closed">Auctions Closed</option>
+            <option value="tunnel_url_changed">URL Broadcasts</option>
+            <option value="server_startup">Server Startups</option>
+            <option value="server_downtime">Server Downtime Events</option>
+            <option value="server_shutdown">Server Shutdowns</option>
+          </select>
+        </div>
+
+        <div style="overflow-x: auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>Time (UTC)</th>
+                <th>Event Type</th>
+                <th>Actor</th>
+                <th>Summary</th>
+                <th>Details</th>
+              </tr>
+            </thead>
+            <tbody id="activity-table-body">
+              <tr><td colspan="5" style="text-align: center; color: var(--text-muted); padding: 20px;">Loading activities...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 style="font-size: 15px; font-weight: 700; margin-bottom: 10px;">Server Uptime / Downtime Sessions</h3>
+        <div style="overflow-x: auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>Session ID</th>
+                <th>Started At</th>
+                <th>Last Heartbeat</th>
+                <th>Stopped At</th>
+                <th>Prior Downtime</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="sessions-table-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Auction Bids Breakdown Modal -->
+  <div id="auction-modal" class="modal-backdrop" onclick="if (event.target === this) closeAuctionModal()">
+    <div class="modal-box">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+        <h3 id="modal-title" style="font-size: 17px; font-weight: 800;">Auction Bids</h3>
+        <button class="btn btn-copy" onclick="closeAuctionModal()">Close</button>
+      </div>
+      <div id="modal-content">Loading...</div>
+    </div>
   </div>
 
   <script>
+    let currentPage = 'overview';
     let currentData = null;
+    let auctionsData = [];
+    let liveUptimeBaseSeconds = 0;
+    let liveUptimeFetchedAt = Date.now();
 
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function formatDuration(sec) {
+      sec = Math.max(0, Math.floor(sec || 0));
+      const d = Math.floor(sec / 86400);
+      const h = Math.floor((sec % 86400) / 3600);
+      const m = Math.floor((sec % 3600) / 60);
+      const s = sec % 60;
+      if (d > 0) return `${d}d ${h}h ${m}m`;
+      if (h > 0) return `${h}h ${m}m ${s}s`;
+      if (m > 0) return `${m}m ${s}s`;
+      return `${s}s`;
+    }
+
+    function switchPage(pageId) {
+      currentPage = pageId;
+      document.querySelectorAll('.page-view').forEach(el => el.classList.remove('active'));
+      document.querySelectorAll('.page-btn').forEach(el => el.classList.remove('active'));
+      document.getElementById('page-' + pageId).classList.add('active');
+      document.getElementById('nav-' + pageId).classList.add('active');
+      refreshCurrentPage();
+    }
+
+    function refreshCurrentPage() {
+      fetchDashboardData();
+      if (currentPage === 'auctions') fetchAuctions();
+      if (currentPage === 'activity') fetchActivityMonitor();
+    }
+
+    function switchTab(tabId, btn) {
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+      document.querySelectorAll('.tab-content').forEach(c => c.style.display = 'none');
+      if (btn) btn.classList.add('active');
+      document.getElementById('tab-' + tabId).style.display = 'block';
+    }
+
+    // ----------------------------------------------------------
+    // Overview & Realms
+    // ----------------------------------------------------------
     async function fetchDashboardData() {
       try {
         const resp = await fetch('/api/telebirr/dashboard/info');
@@ -371,71 +759,70 @@
     }
 
     function renderDashboard(data) {
-      // Counts
       document.getElementById('count-purgatory').innerText = data.counts.purgatory;
       document.getElementById('count-heaven').innerText = data.counts.heaven;
       document.getElementById('count-hell').innerText = data.counts.hell;
       document.getElementById('count-sms').innerText = data.counts.total_sms;
+      document.getElementById('count-open-complaints').innerText = data.counts.open_complaints || 0;
 
       document.getElementById('tab-count-purg').innerText = data.counts.purgatory;
       document.getElementById('tab-count-sms').innerText = data.counts.total_sms;
       document.getElementById('tab-count-hell').innerText = data.counts.hell;
 
-      // Channel Config
       const ch = data.channel;
       document.getElementById('channel-select').value = ch.active_channel;
       document.getElementById('active-endpoint-text').innerText = ch.active_url;
       document.getElementById('active-key-text').innerText = ch.encryption_key;
       document.getElementById('channel-name-badge').innerText = ch.channels[ch.active_channel].name;
+      const privInput = document.getElementById('private-channel-id-input');
+      if (document.activeElement !== privInput && ch.private_url_channel_id) {
+        privInput.value = ch.private_url_channel_id;
+      }
+      document.getElementById('broadcast-status-text').innerText = ch.last_url_broadcast
+        ? `Last URL Broadcast: ${new Date(ch.last_url_broadcast).toLocaleString()}`
+        : 'Last URL Broadcast: Not yet sent';
 
-      // Phone Heartbeat
       const statusBadge = document.getElementById('phone-status-badge');
       if (ch.last_phone_contact) {
-        const lastContact = new Date(ch.last_phone_contact);
-        const diffMins = (new Date() - lastContact) / (1000 * 60);
+        const diffMins = (new Date() - new Date(ch.last_phone_contact)) / 60000;
         if (diffMins < 15) {
           statusBadge.className = 'badge badge-online';
-          statusBadge.innerText = '● Phone Forwarder Online';
+          statusBadge.innerText = 'Phone Forwarder Online';
         } else {
           statusBadge.className = 'badge badge-offline';
-          statusBadge.innerText = '● Phone Contact Stale (' + Math.round(diffMins) + 'm ago)';
+          statusBadge.innerText = `Phone Stale (${Math.round(diffMins)}m ago)`;
         }
       } else {
         statusBadge.className = 'badge badge-offline';
-        statusBadge.innerText = '● Phone Forwarder Not Connected Yet';
+        statusBadge.innerText = 'Phone Forwarder Offline';
       }
 
-      // Render Purgatory Table
       const purgBody = document.getElementById('purgatory-table-body');
-      if (!data.purgatory_bids || data.purgatory_bids.length === 0) {
+      if (!data.purgatory_bids || !data.purgatory_bids.length) {
         purgBody.innerHTML = '<tr><td colspan="8" style="text-align: center; color: var(--text-muted); padding: 20px;">No bids in Purgatory. All verified in Heaven!</td></tr>';
       } else {
         purgBody.innerHTML = data.purgatory_bids.map(b => {
           const isStalled = b.age_seconds >= 600;
-          const statusBadge = b.status === 'complaint_submitted' 
+          const badge = b.status === 'complaint_submitted'
             ? '<span class="tag tag-disputed">Dispute Filed</span>'
-            : (isStalled ? '<span class="tag tag-disputed">&gt; 10 min Stalled</span>' : '<span class="tag tag-unmatched">Matching...</span>');
-          
+            : (isStalled ? '<span class="tag tag-disputed">&gt;10m Stalled</span>' : '<span class="tag tag-unmatched">Matching...</span>');
           return `
             <tr>
-              <td><b>@${b.username || 'user_' + b.user_id}</b></td>
-              <td><code>${b.telebirr_phone}</code></td>
-              <td>${b.item_title}</td>
-              <td style="color: var(--heaven); font-weight: 700;">${b.bid_amount.toFixed(2)} ETB</td>
-              <td><code>${b.claimed_tx_id || '<span style="color: var(--text-muted);">None</span>'}</code></td>
+              <td><b>@${escapeHtml(b.username || 'user_' + b.user_id)}</b></td>
+              <td><code>${escapeHtml(b.telebirr_phone)}</code></td>
+              <td>${escapeHtml(b.item_title)}</td>
+              <td style="color: var(--heaven); font-weight: 700;">${Number(b.bid_amount).toFixed(2)} ETB</td>
+              <td><code>${escapeHtml(b.claimed_tx_id || 'None')}</code></td>
               <td>${Math.floor(b.age_seconds / 60)}m ${b.age_seconds % 60}s</td>
-              <td>${statusBadge}</td>
-              <td>
-                <button class="btn btn-sm btn-primary" onclick="manualApprove('${b.purgatory_id}', '${b.claimed_tx_id || ''}')">Approve</button>
-              </td>
+              <td>${badge}</td>
+              <td><button class="btn btn-sm btn-primary" onclick="manualApprove('${b.purgatory_id}', '${escapeHtml(b.claimed_tx_id || '')}')">Approve</button></td>
             </tr>
           `;
         }).join('');
       }
 
-      // Render SMS Table
       const smsBody = document.getElementById('sms-table-body');
-      if (!data.recent_sms || data.recent_sms.length === 0) {
+      if (!data.recent_sms || !data.recent_sms.length) {
         smsBody.innerHTML = '<tr><td colspan="7" style="text-align: center; color: var(--text-muted); padding: 20px;">No incoming SMS recorded yet.</td></tr>';
       } else {
         smsBody.innerHTML = data.recent_sms.map(s => {
@@ -444,45 +831,35 @@
             : '<span class="tag tag-unmatched">Unmatched</span>';
           return `
             <tr>
-              <td style="font-size: 11px; color: var(--text-muted);">${s.received_at ? s.received_at.replace('T', ' ').substring(0, 19) : ''}</td>
-              <td><b style="color: var(--cyan);">${s.transaction_id}</b></td>
-              <td style="color: var(--heaven); font-weight: 700;">${s.amount.toFixed(2)}</td>
-              <td>${s.payer_phone || 'N/A'}</td>
-              <td>${s.payer_name || 'N/A'}</td>
+              <td style="font-size: 11px; color: var(--text-muted);">${escapeHtml((s.received_at || '').replace('T', ' ').substring(0, 19))}</td>
+              <td><b style="color: var(--cyan);">${escapeHtml(s.transaction_id)}</b></td>
+              <td style="color: var(--heaven); font-weight: 700;">${Number(s.amount).toFixed(2)}</td>
+              <td>${escapeHtml(s.payer_phone || 'N/A')}</td>
+              <td>${escapeHtml(s.payer_name || 'N/A')}</td>
               <td>${matchTag}</td>
-              <td style="max-width: 250px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--text-muted);" title="${s.raw_body}">${s.raw_body}</td>
+              <td style="max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--text-muted);" title="${escapeHtml(s.raw_body)}">${escapeHtml(s.raw_body)}</td>
             </tr>
           `;
         }).join('');
       }
 
-      // Render Hell Table
       const hellBody = document.getElementById('hell-table-body');
-      if (!data.hell_bids || data.hell_bids.length === 0) {
+      if (!data.hell_bids || !data.hell_bids.length) {
         hellBody.innerHTML = '<tr><td colspan="8" style="text-align: center; color: var(--text-muted); padding: 20px;">No records in Hell.</td></tr>';
       } else {
-        hellBody.innerHTML = data.hell_bids.map(h => {
-          return `
-            <tr>
-              <td><code>${h.telebirr_phone}</code></td>
-              <td>${h.item_title}</td>
-              <td>${h.bid_amount.toFixed(2)} ETB</td>
-              <td><code>${h.claimed_tx_id || 'N/A'}</code></td>
-              <td style="font-size: 11px; color: var(--text-muted);">${h.moved_to_hell_at ? h.moved_to_hell_at.substring(0, 10) : ''}</td>
-              <td style="color: var(--hell); font-weight: 600;">${h.complaint_deadline ? h.complaint_deadline.substring(0, 10) : ''}</td>
-              <td><span class="tag tag-disputed">${h.status}</span></td>
-              <td style="font-size: 11px; color: var(--text-muted);">${h.complaint_notes || 'No complaint filed'}</td>
-            </tr>
-          `;
-        }).join('');
+        hellBody.innerHTML = data.hell_bids.map(h => `
+          <tr>
+            <td><code>${escapeHtml(h.telebirr_phone)}</code></td>
+            <td>${escapeHtml(h.item_title)}</td>
+            <td>${Number(h.bid_amount).toFixed(2)} ETB</td>
+            <td><code>${escapeHtml(h.claimed_tx_id || 'N/A')}</code></td>
+            <td style="font-size: 11px; color: var(--text-muted);">${escapeHtml((h.moved_to_hell_at || '').substring(0, 10))}</td>
+            <td style="color: var(--hell); font-weight: 600;">${escapeHtml((h.complaint_deadline || '').substring(0, 10))}</td>
+            <td><span class="tag tag-disputed">${escapeHtml(h.status)}</span></td>
+            <td style="font-size: 11px; color: var(--text-muted);">${escapeHtml(h.complaint_notes || 'No complaint filed')}</td>
+          </tr>
+        `).join('');
       }
-    }
-
-    function switchTab(tabId) {
-      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-      document.querySelectorAll('.tab-content').forEach(c => c.style.display = 'none');
-      event.target.classList.add('active');
-      document.getElementById('tab-' + tabId).style.display = 'block';
     }
 
     async function changeChannel() {
@@ -495,16 +872,42 @@
       fetchDashboardData();
     }
 
+    async function saveChannelSettings() {
+      const selected = document.getElementById('channel-select').value;
+      const privId = parseInt(document.getElementById('private-channel-id-input').value.trim(), 10);
+      await fetch('/api/telebirr/channel/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          channel: selected,
+          private_url_channel_id: isNaN(privId) ? null : privId
+        })
+      });
+      fetchDashboardData();
+      alert('Channel settings saved.');
+    }
+
+    async function broadcastUrlNow() {
+      const resp = await fetch('/api/telebirr/channel/broadcast', { method: 'POST' });
+      const data = await resp.json();
+      if (data.broadcast && data.broadcast.broadcasted) {
+        alert('URL broadcasted & pinned to private channel:\n' + data.broadcast.webhook_url);
+      } else {
+        alert('Broadcast skipped: ' + (data.broadcast?.reason || 'Unknown error'));
+      }
+      fetchDashboardData();
+    }
+
     function copyEndpoint() {
-      const text = document.getElementById('active-endpoint-text').innerText;
-      navigator.clipboard.writeText(text);
-      alert('Endpoint URL copied to clipboard: ' + text);
+      const txt = document.getElementById('active-endpoint-text').innerText;
+      navigator.clipboard.writeText(txt);
+      alert('Endpoint URL copied: ' + txt);
     }
 
     function copyKey() {
-      const text = document.getElementById('active-key-text').innerText;
-      navigator.clipboard.writeText(text);
-      alert('Encryption key copied: ' + text);
+      const txt = document.getElementById('active-key-text').innerText;
+      navigator.clipboard.writeText(txt);
+      alert('Encryption key copied');
     }
 
     async function manualApprove(purgatoryId, claimedTxId) {
@@ -514,7 +917,7 @@
         method: 'POST'
       });
       const data = await resp.json();
-      alert(data.message || 'Updated');
+      alert(data.message || data.detail || 'Updated');
       fetchDashboardData();
     }
 
@@ -525,29 +928,349 @@
       const name = document.getElementById('sim-name').value;
       const resDiv = document.getElementById('sim-result');
       resDiv.innerHTML = 'Sending...';
-
       const resp = await fetch('/api/telebirr/admin/simulate-sms', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          transaction_id: tx,
-          amount: amount,
-          payer_phone: phone,
-          payer_name: name
-        })
+        body: JSON.stringify({ transaction_id: tx, amount, payer_phone: phone, payer_name: name })
       });
       const data = await resp.json();
-      if (data.matched) {
-        resDiv.innerHTML = `<span style="color: var(--heaven); font-weight: bold;">✓ Matched! Bid promoted to Heaven! (Txn: ${data.transaction_id})</span>`;
+      if (!resp.ok) {
+        resDiv.innerHTML = `<span style="color: var(--hell);">${escapeHtml(data.detail || 'Failed')}</span>`;
+      } else if (data.matched) {
+        resDiv.innerHTML = `<span style="color: var(--heaven); font-weight: bold;">Matched! Bid promoted to Heaven (Txn: ${escapeHtml(data.transaction_id)})</span>`;
       } else {
-        resDiv.innerHTML = `<span style="color: var(--cyan);">✓ SMS recorded! (Unmatched, waiting for bidder submission)</span>`;
+        resDiv.innerHTML = `<span style="color: var(--cyan);">SMS recorded (Unmatched, waiting for bidder submission)</span>`;
       }
       fetchDashboardData();
     }
 
-    // Auto-refresh every 5 seconds
+    // ----------------------------------------------------------
+    // Page 2 (f.1): Post Bid / Auction
+    // ----------------------------------------------------------
+    function setDurationPreset(hours, btn) {
+      document.querySelectorAll('.preset-pill').forEach(p => p.classList.remove('active'));
+      if (btn) btn.classList.add('active');
+      document.getElementById('post-hours').value = hours;
+      document.getElementById('post-deadline').value = '';
+      updatePostPreview();
+    }
+
+    function updatePostPreview() {
+      const title = document.getElementById('post-title').value.trim() || 'PlayStation 5 Slim Edition';
+      const price = parseFloat(document.getElementById('post-price').value) || 0;
+      const desc = document.getElementById('post-desc').value.trim();
+      const imgUrl = document.getElementById('post-image-url').value.trim();
+      const deadlineVal = document.getElementById('post-deadline').value;
+      const hoursVal = parseFloat(document.getElementById('post-hours').value) || 24;
+
+      document.getElementById('preview-title').innerText = title;
+      document.getElementById('preview-price').innerText = `${price.toFixed(2)} ETB`;
+      document.getElementById('preview-desc').innerText = desc;
+      document.getElementById('preview-desc-wrap').style.display = desc ? 'block' : 'none';
+      document.getElementById('preview-deadline').innerText = deadlineVal
+        ? new Date(deadlineVal).toLocaleString()
+        : `In ${hoursVal} hour(s)`;
+
+      const imgEl = document.getElementById('preview-img');
+      if (imgUrl) {
+        imgEl.src = imgUrl;
+        imgEl.style.display = 'block';
+      } else {
+        imgEl.style.display = 'none';
+      }
+    }
+
+    async function uploadPostImage() {
+      const fileInput = document.getElementById('post-image-file');
+      const statusEl = document.getElementById('upload-status');
+      if (!fileInput.files || !fileInput.files[0]) return;
+      const formData = new FormData();
+      formData.append('file', fileInput.files[0]);
+      statusEl.innerText = 'Uploading image...';
+      try {
+        const resp = await fetch('/api/admin/upload-image', { method: 'POST', body: formData });
+        const data = await resp.json();
+        if (resp.ok) {
+          document.getElementById('post-image-url').value = data.image_url;
+          statusEl.innerText = 'Uploaded: ' + data.image_url;
+          updatePostPreview();
+        } else {
+          statusEl.innerText = 'Upload failed: ' + (data.detail || 'Error');
+        }
+      } catch (e) {
+        statusEl.innerText = 'Upload failed: ' + e.message;
+      }
+    }
+
+    function clearPostImage() {
+      document.getElementById('post-image-file').value = '';
+      document.getElementById('post-image-url').value = '';
+      document.getElementById('upload-status').innerText = '';
+      updatePostPreview();
+    }
+
+    async function publishNewAuction() {
+      const title = document.getElementById('post-title').value.trim();
+      const price = parseFloat(document.getElementById('post-price').value);
+      const hours = parseFloat(document.getElementById('post-hours').value);
+      const deadlineVal = document.getElementById('post-deadline').value;
+      const imageUrl = document.getElementById('post-image-url').value.trim();
+      const desc = document.getElementById('post-desc').value.trim();
+      const resEl = document.getElementById('post-result');
+
+      if (title.length < 2) {
+        resEl.innerHTML = '<span style="color: var(--hell);">Please enter an item name.</span>';
+        return;
+      }
+      if (!price || price <= 0) {
+        resEl.innerHTML = '<span style="color: var(--hell);">Please enter a valid ticket price.</span>';
+        return;
+      }
+
+      const btn = document.getElementById('publish-item-btn');
+      btn.disabled = true;
+      btn.innerText = 'Publishing...';
+      resEl.innerHTML = '';
+
+      try {
+        const body = {
+          title,
+          ticket_price_etb: price.toFixed(2),
+          description: desc || '',
+          image_url: imageUrl || null,
+          duration_hours: hours || 24.0,
+          deadline: deadlineVal ? new Date(deadlineVal).toISOString() : null
+        };
+        const resp = await fetch('/api/admin/items', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body)
+        });
+        const data = await resp.json();
+        if (resp.ok) {
+          const chMsg = data.channel_posted
+            ? `Forwarded to channel (Message #${data.channel_post_id})`
+            : `Saved to DB (Channel forward skipped: ${escapeHtml(data.channel_error || 'not configured')})`;
+          resEl.innerHTML = `<span style="color: var(--heaven); font-weight: 700;">Auction created! ${chMsg}</span>`;
+          document.getElementById('post-title').value = '';
+          document.getElementById('post-desc').value = '';
+          clearPostImage();
+          updatePostPreview();
+        } else {
+          resEl.innerHTML = `<span style="color: var(--hell);">${escapeHtml(data.detail || 'Publish failed')}</span>`;
+        }
+      } catch (e) {
+        resEl.innerHTML = `<span style="color: var(--hell);">Network error: ${escapeHtml(e.message)}</span>`;
+      } finally {
+        btn.disabled = false;
+        btn.innerText = 'Publish & Forward to Telegram Channel';
+      }
+    }
+
+    // ----------------------------------------------------------
+    // Page 3 (f.2): View Bids & Auctions
+    // ----------------------------------------------------------
+    async function fetchAuctions() {
+      try {
+        const resp = await fetch('/api/admin/auctions');
+        const data = await resp.json();
+        auctionsData = data.auctions || [];
+        renderAuctionsTable();
+      } catch (e) {
+        console.error('Auctions fetch error:', e);
+      }
+    }
+
+    function renderAuctionsTable() {
+      const filter = document.getElementById('auction-filter-status').value;
+      const filtered = auctionsData.filter(a => filter === 'all' || a.status === filter);
+
+      document.getElementById('auctions-total-count').innerText = auctionsData.length;
+      document.getElementById('auctions-active-count').innerText = auctionsData.filter(a => a.status === 'active').length;
+      const totalRev = auctionsData.reduce((acc, a) => acc + (a.total_revenue_etb || 0), 0);
+      const totalConfirmed = auctionsData.reduce((acc, a) => acc + (a.confirmed_bids_count || 0), 0);
+      document.getElementById('auctions-total-revenue').innerText = `${totalRev.toFixed(2)} ETB`;
+      document.getElementById('auctions-total-bids').innerText = totalConfirmed;
+
+      const tbody = document.getElementById('auctions-table-body');
+      if (!filtered.length) {
+        tbody.innerHTML = '<tr><td colspan="9" style="text-align: center; color: var(--text-muted); padding: 24px;">No auctions found.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = filtered.map(a => {
+        const statusTag = a.status === 'active'
+          ? '<span class="tag tag-matched">ACTIVE</span>'
+          : '<span class="tag tag-disputed">CLOSED</span>';
+        const remText = a.status === 'active'
+          ? `<span class="countdown-cell" data-deadline="${escapeHtml(a.deadline)}">${formatDuration(a.remaining_seconds)}</span>`
+          : `<span style="color: var(--text-muted);">Ended</span>`;
+        const winnerText = a.winner_user_id
+          ? `<b>@${escapeHtml(a.winner_username || a.winner_user_id)}</b><br><span style="color: var(--heaven); font-size: 11px;">${Number(a.winning_bid).toFixed(2)} ETB</span>`
+          : '<span style="color: var(--text-muted);">-</span>';
+        const thumb = a.image_url
+          ? `<img src="${escapeHtml(a.image_url)}" class="thumb" alt="">`
+          : `<div class="thumb" style="display:flex;align-items:center;justify-content:center;color:var(--text-muted);font-size:10px;">IMG</div>`;
+
+        return `
+          <tr>
+            <td>
+              <div style="display: flex; align-items: center; gap: 10px;">
+                ${thumb}
+                <div>
+                  <div style="font-weight: 700;">${escapeHtml(a.title)}</div>
+                  <div style="font-size: 11px; color: var(--text-muted); max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeHtml(a.description || '')}</div>
+                </div>
+              </div>
+            </td>
+            <td>${statusTag}</td>
+            <td><code>${Number(a.ticket_price_etb).toFixed(2)} ETB</code></td>
+            <td><strong>${a.total_bidders}</strong></td>
+            <td>
+              <span style="color: var(--heaven); font-weight: 700;">${a.confirmed_bids_count}</span>
+              <span style="color: var(--text-muted);"> / </span>
+              <span style="color: var(--purgatory);">${a.pending_bids_count}</span>
+            </td>
+            <td style="color: var(--secondary); font-weight: 700;">${Number(a.total_revenue_etb).toFixed(2)} ETB</td>
+            <td>${remText}</td>
+            <td>${winnerText}</td>
+            <td><button class="btn btn-sm btn-primary" onclick="openAuctionBidsModal('${a.item_id}', '${escapeHtml(a.title)}')">View Bids</button></td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    async function openAuctionBidsModal(itemId, title) {
+      document.getElementById('modal-title').innerText = `Bids for: ${title}`;
+      document.getElementById('modal-content').innerHTML = 'Loading bids...';
+      document.getElementById('auction-modal').classList.add('open');
+
+      try {
+        const resp = await fetch(`/api/admin/auctions/${itemId}/bids`);
+        const data = await resp.json();
+        const heaven = data.heaven_bids || [];
+        const purg = data.purgatory_bids || [];
+
+        let html = '<h4 style="color: var(--heaven); margin-bottom: 8px;">Confirmed Bids in Heaven (' + heaven.length + ')</h4>';
+        if (!heaven.length) {
+          html += '<p style="color: var(--text-muted); font-size: 13px; margin-bottom: 16px;">No confirmed bids yet.</p>';
+        } else {
+          html += '<table style="margin-bottom: 18px;"><thead><tr><th>Bidder</th><th>Phone</th><th>Bid Amount</th><th>Txn ID</th><th>Time</th></tr></thead><tbody>' +
+            heaven.map(b => `<tr><td>@${escapeHtml(b.username || b.user_id)}</td><td><code>${escapeHtml(b.telebirr_phone || '-')}</code></td><td style="color: var(--heaven); font-weight: 700;">${Number(b.bid_amount).toFixed(2)} ETB</td><td><code>${escapeHtml(b.transaction_id || '-')}</code></td><td style="font-size: 11px;">${escapeHtml((b.bid_time || '').substring(0, 19))}</td></tr>`).join('') +
+            '</tbody></table>';
+        }
+
+        html += '<h4 style="color: var(--purgatory); margin-bottom: 8px;">Pending in Purgatory (' + purg.length + ')</h4>';
+        if (!purg.length) {
+          html += '<p style="color: var(--text-muted); font-size: 13px;">No pending bids.</p>';
+        } else {
+          html += '<table><thead><tr><th>Bidder</th><th>Phone</th><th>Bid Amount</th><th>Claimed Txn</th><th>Status</th></tr></thead><tbody>' +
+            purg.map(p => `<tr><td>@${escapeHtml(p.username || p.user_id)}</td><td><code>${escapeHtml(p.telebirr_phone)}</code></td><td>${Number(p.bid_amount).toFixed(2)} ETB</td><td><code>${escapeHtml(p.claimed_tx_id || 'None')}</code></td><td><span class="tag tag-unmatched">${escapeHtml(p.status)}</span></td></tr>`).join('') +
+            '</tbody></table>';
+        }
+        document.getElementById('modal-content').innerHTML = html;
+      } catch (e) {
+        document.getElementById('modal-content').innerHTML = 'Error loading bids.';
+      }
+    }
+
+    function closeAuctionModal() {
+      document.getElementById('auction-modal').classList.remove('open');
+    }
+
+    // ----------------------------------------------------------
+    // Page 4 (f.3): Activity & Uptime Monitor
+    // ----------------------------------------------------------
+    async function fetchActivityMonitor() {
+      try {
+        const filter = document.getElementById('activity-type-filter').value;
+        const resp = await fetch(`/api/admin/activity?event_type=${encodeURIComponent(filter)}&limit=100`);
+        const data = await resp.json();
+
+        const up = data.uptime || {};
+        liveUptimeBaseSeconds = up.uptime_seconds || 0;
+        liveUptimeFetchedAt = Date.now();
+        document.getElementById('mon-uptime').innerText = formatDuration(liveUptimeBaseSeconds);
+        document.getElementById('uptime-pill').innerText = 'Uptime: ' + formatDuration(liveUptimeBaseSeconds);
+        document.getElementById('mon-started-at').innerText = up.started_at ? `Started: ${new Date(up.started_at).toLocaleString()}` : '-';
+        document.getElementById('mon-downtime').innerText = formatDuration(up.total_downtime_seconds || 0);
+        document.getElementById('mon-downtime-events').innerText = up.downtime_events_count || 0;
+
+        const sc = data.summary_counts || {};
+        document.getElementById('mon-auto-approvals').innerText = sc.auto_approvals || 0;
+        document.getElementById('mon-manual-approvals').innerText = sc.manual_approvals || 0;
+
+        const actBody = document.getElementById('activity-table-body');
+        const acts = data.activities || [];
+        if (!acts.length) {
+          actBody.innerHTML = '<tr><td colspan="5" style="text-align: center; color: var(--text-muted); padding: 20px;">No activity events recorded yet.</td></tr>';
+        } else {
+          actBody.innerHTML = acts.map(a => {
+            let tagCls = 'tag-cyan';
+            if (a.event_type === 'auto_approval' || a.event_type === 'manual_approval') tagCls = 'tag-matched';
+            else if (a.event_type.includes('downtime') || a.event_type.includes('shutdown') || a.event_type.includes('complaint')) tagCls = 'tag-disputed';
+            else if (a.event_type === 'bid_submitted') tagCls = 'tag-unmatched';
+
+            return `
+              <tr>
+                <td style="font-size: 11px; color: var(--text-muted); white-space: nowrap;">${escapeHtml((a.created_at || '').replace('T', ' ').substring(0, 19))}</td>
+                <td><span class="tag ${tagCls}">${escapeHtml(a.event_type)}</span></td>
+                <td><code>${escapeHtml(a.actor || 'system')}</code></td>
+                <td>${escapeHtml(a.summary)}</td>
+                <td style="max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--text-muted);" title="${escapeHtml(a.details || '')}">${escapeHtml(a.details || '-')}</td>
+              </tr>
+            `;
+          }).join('');
+        }
+
+        const sessBody = document.getElementById('sessions-table-body');
+        const sessions = up.sessions || [];
+        sessBody.innerHTML = sessions.map(s => {
+          const stCls = s.status === 'running' ? 'tag-matched' : (s.status === 'stopped' ? 'tag-cyan' : 'tag-disputed');
+          return `
+            <tr>
+              <td><code>${escapeHtml((s.session_id || '').substring(0, 8))}</code></td>
+              <td style="font-size: 11px;">${escapeHtml((s.started_at || '').replace('T', ' ').substring(0, 19))}</td>
+              <td style="font-size: 11px;">${escapeHtml((s.last_heartbeat_at || '').replace('T', ' ').substring(0, 19))}</td>
+              <td style="font-size: 11px;">${s.stopped_at ? escapeHtml(s.stopped_at.replace('T', ' ').substring(0, 19)) : '<span style="color: var(--heaven);">Active</span>'}</td>
+              <td>${formatDuration(s.downtime_seconds || 0)}</td>
+              <td><span class="tag ${stCls}">${escapeHtml(s.status)}</span></td>
+            </tr>
+          `;
+        }).join('') || '<tr><td colspan="6" style="text-align:center;color:var(--text-muted);">No sessions yet.</td></tr>';
+      } catch (e) {
+        console.error('Activity monitor error:', e);
+      }
+    }
+
+    // Live 1-second tick for uptime pill & auction countdowns
+    setInterval(() => {
+      const elapsed = Math.floor((Date.now() - liveUptimeFetchedAt) / 1000);
+      const curUp = liveUptimeBaseSeconds + elapsed;
+      const upStr = formatDuration(curUp);
+      document.getElementById('uptime-pill').innerText = 'Uptime: ' + upStr;
+      if (currentPage === 'activity') {
+        document.getElementById('mon-uptime').innerText = upStr;
+      }
+      if (currentPage === 'auctions') {
+        const nowMs = Date.now();
+        document.querySelectorAll('.countdown-cell').forEach(el => {
+          const dl = new Date(el.getAttribute('data-deadline')).getTime();
+          const rem = Math.max(0, Math.floor((dl - nowMs) / 1000));
+          el.innerText = rem > 0 ? formatDuration(rem) : 'Closing...';
+        });
+      }
+    }, 1000);
+
+    // Initial load & auto-refresh
     fetchDashboardData();
-    setInterval(fetchDashboardData, 5000);
+    fetchActivityMonitor();
+    updatePostPreview();
+    setInterval(() => {
+      fetchDashboardData();
+      if (currentPage === 'auctions') fetchAuctions();
+      if (currentPage === 'activity') fetchActivityMonitor();
+    }, 5000);
   </script>
 </body>
 </html>
