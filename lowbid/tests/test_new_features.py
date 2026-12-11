@@ -18,6 +18,10 @@ _TEST_DB_FILE = os.path.join(tempfile.gettempdir(), f"lub_features_test_{uuid.uu
 os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{_TEST_DB_FILE}"
 os.environ["BOT_TOKEN"] = "123456:TEST_BOT_TOKEN_FOR_HMAC"
 os.environ["CHANNEL_ID"] = "0"
+os.environ["ADMIN_DASHBOARD_PASSWORD"] = "test-admin-password-2026"
+os.environ["ADMIN_API_TOKEN"] = "test-admin-bearer-token"
+os.environ["TELEBIRR_API_KEY"] = "test-mobile-webhook-key"
+os.environ["ADMIN_SESSION_SECRET"] = "test-session-secret-hmac-key"
 
 import app.database
 import app.auth
@@ -106,9 +110,42 @@ async def _run_end_to_end():
     user2_id = 555002
     hdr1 = {"X-Telegram-Init-Data": make_telegram_init_data(user1_id, "abebe")}
     hdr2 = {"X-Telegram-Init-Data": make_telegram_init_data(user2_id, "unregistered_user")}
+    mobile_hdr = {"X-API-KEY": os.environ["TELEBIRR_API_KEY"]}
+    admin_hdr = {"Authorization": f"Bearer {os.environ['ADMIN_API_TOKEN']}"}
 
     transport = ASGITransport(app=fastapi_app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        # 0. Security gate checks: unauthenticated requests MUST be rejected (401)
+        for method, path in [
+            ("GET", "/api/telebirr/dashboard/info"),
+            ("POST", "/api/telebirr/channel/config"),
+            ("POST", "/api/admin/items"),
+            ("GET", "/api/admin/auctions"),
+            ("GET", "/api/admin/activity"),
+            ("POST", "/api/telebirr/webhook"),
+            ("POST", "/api/telebirr-webhook"),
+            ("GET", "/api/telebirr/mobile/complaints"),
+        ]:
+            unauth = await client.request(method, path, json={})
+            assert unauth.status_code == 401, f"Expected 401 for unauthenticated {method} {path}, got {unauth.status_code}"
+
+        # Wrong password rejected
+        bad_login = await client.post("/api/admin/auth/login", json={"password": "wrong"})
+        assert bad_login.status_code == 401
+
+        # Valid admin login sets HttpOnly cookie and grants access; dashboard does NOT expose raw encryption_key
+        good_login = await client.post(
+            "/api/admin/auth/login",
+            json={"password": os.environ["ADMIN_DASHBOARD_PASSWORD"]},
+        )
+        assert good_login.status_code == 200
+        assert good_login.json()["authenticated"] is True
+
+        dash_resp = await client.get("/api/telebirr/dashboard/info")
+        assert dash_resp.status_code == 200
+        assert "encryption_key" not in dash_resp.json()["channel"]
+        assert dash_resp.json()["channel"]["encryption_key_configured"] is True
+
         # 1. Unregistered user cannot submit a complaint (p.2)
         comp_unreg = await client.post(
             "/api/user/complaints",
@@ -132,9 +169,10 @@ async def _run_end_to_end():
         assert prof_get.status_code == 200
         assert prof_get.json()["telebirr_name"] == "Abebe Kebede"
 
-        # 3. Admin posts an auction item (f.1)
+        # 3. Admin posts an auction item (f.1) using Bearer token
         item_resp = await client.post(
             "/api/admin/items",
+            headers=admin_hdr,
             json={
                 "title": "MacBook Air M3",
                 "ticket_price_etb": 50.00,
@@ -203,12 +241,22 @@ async def _run_end_to_end():
         assert r3.status_code == 200
         p3_id = r3.json()["purgatory_id"]
 
-        # First payment SMS arrives from 0922334455 -> MUST verify Bid 1 (11.10 ETB) first!
-        sms1 = await client.post(
+        # Unencrypted webhook payload MUST be rejected when encryption is enabled
+        plain_rejected = await client.post(
             "/api/telebirr/webhook",
+            headers=mobile_hdr,
             json={
-                "queue_id": "q1",
+                "queue_id": "q-plain",
                 "is_encrypted": False,
+                "parsed_transaction": {"transaction_id": "PLAIN01", "amount": 50.00},
+            },
+        )
+        assert plain_rejected.status_code == 400
+
+        # First encrypted payment SMS arrives from 0922334455 -> MUST verify Bid 1 (11.10 ETB) first!
+        env1 = encrypt_envelope(
+            {
+                "queue_id": "q1",
                 "parsed_transaction": {
                     "transaction_id": "FCFS0001",
                     "amount": 50.00,
@@ -218,18 +266,22 @@ async def _run_end_to_end():
                 },
                 "raw_body": "Received ETB 50.00 from 2519****4455. Txn FCFS0001",
             },
+            DEFAULT_ENCRYPTION_KEY,
+        )
+        sms1 = await client.post(
+            "/api/telebirr/webhook",
+            headers=mobile_hdr,
+            json={"queue_id": "q1", "is_encrypted": True, "encrypted_envelope": env1},
         )
         assert sms1.status_code == 200
         assert sms1.json()["reconciled"] is True
         assert sms1.json()["promotion_details"]["purgatory_id"] == p1_id
         assert sms1.json()["promotion_details"]["bid_amount"] == 11.10
 
-        # Second payment SMS arrives from 0922334455 -> MUST verify Bid 2 (12.20 ETB) second!
-        sms2 = await client.post(
-            "/api/telebirr/webhook",
-            json={
+        # Second encrypted payment SMS arrives from 0922334455 -> MUST verify Bid 2 (12.20 ETB) second!
+        env2 = encrypt_envelope(
+            {
                 "queue_id": "q2",
-                "is_encrypted": False,
                 "parsed_transaction": {
                     "transaction_id": "FCFS0002",
                     "amount": 50.00,
@@ -239,6 +291,12 @@ async def _run_end_to_end():
                 },
                 "raw_body": "Received ETB 50.00 from 2519****4455. Txn FCFS0002",
             },
+            DEFAULT_ENCRYPTION_KEY,
+        )
+        sms2 = await client.post(
+            "/api/telebirr/webhook",
+            headers=mobile_hdr,
+            json={"queue_id": "q2", "is_encrypted": True, "encrypted_envelope": env2},
         )
         assert sms2.status_code == 200
         assert sms2.json()["reconciled"] is True
@@ -266,13 +324,14 @@ async def _run_end_to_end():
         assert comp_resp.status_code == 200
         complaint_id = comp_resp.json()["complaint_id"]
 
-        mob_list = await client.get("/api/telebirr/mobile/complaints?status=open")
+        mob_list = await client.get("/api/telebirr/mobile/complaints?status=open", headers=mobile_hdr)
         assert mob_list.status_code == 200
         assert mob_list.json()["open_count"] >= 1
         assert any(c["complaint_id"] == complaint_id for c in mob_list.json()["complaints"])
 
         mob_resolve = await client.post(
             f"/api/telebirr/mobile/complaints/{complaint_id}/resolve",
+            headers=mobile_hdr,
             json={
                 "action": "approve",
                 "transaction_id": "TXMANUAL99",

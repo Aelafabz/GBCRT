@@ -11,7 +11,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
-from app.auth import get_current_user
+from app.auth import get_current_user, require_admin, require_mobile_or_webhook_auth
 from app.bot import bot
 from app.activity_service import log_activity
 from app.validation import (
@@ -115,6 +115,7 @@ class SimulateSmsRequest(BaseModel):
 @router.post("/webhook")
 async def receive_telebirr_sms_webhook(
     payload: TelebirrWebhookPayload,
+    _auth: str = Depends(require_mobile_or_webhook_auth),
     db: AsyncSession = Depends(get_db)
 ):
     """
@@ -135,8 +136,13 @@ async def receive_telebirr_sms_webhook(
 
     queue_id = payload.queue_id or f"anon-{int(now.timestamp())}"
 
-    # Process encrypted or plaintext envelope
+    # Process encrypted or plaintext envelope (enforce encryption when enabled)
     data = {}
+    if CHANNEL_STATE.get("encryption_enabled", True) and (
+        not payload.is_encrypted or not payload.encrypted_envelope
+    ):
+        raise HTTPException(status_code=400, detail="Encrypted payload required.")
+
     if payload.is_encrypted and payload.encrypted_envelope:
         try:
             key_str = CHANNEL_STATE["encryption_key"]
@@ -145,7 +151,7 @@ async def receive_telebirr_sms_webhook(
             logger.info("Successfully decrypted AES-256-GCM payload from phone.")
         except Exception as e:
             logger.error(f"Decryption failed for queue item {queue_id}: {e}")
-            raise HTTPException(status_code=400, detail=f"Decryption failed: {str(e)}")
+            raise HTTPException(status_code=400, detail="Payload decryption failed.")
     else:
         data = payload.model_dump()
 
@@ -813,7 +819,10 @@ async def file_purgatory_complaint(
 # -------------------------------------------------------------
 
 @router.get("/dashboard/info")
-async def get_dashboard_info(db: AsyncSession = Depends(get_db)):
+async def get_dashboard_info(
+    _admin: str = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
     """Returns channel config, realms status, open complaints, and recent SMS transactions for Admin GUI."""
     channel_info = get_channel_info()
 
@@ -903,7 +912,10 @@ async def get_dashboard_info(db: AsyncSession = Depends(get_db)):
 
 
 @router.post("/channel/config")
-async def update_channel_config(payload: ChannelConfigRequest):
+async def update_channel_config(
+    payload: ChannelConfigRequest,
+    _admin: str = Depends(require_admin),
+):
     """Updates the active connection channel and broadcasts new production URLs to the private channel."""
     set_channel_config(
         channel=payload.channel,
@@ -927,7 +939,7 @@ async def update_channel_config(payload: ChannelConfigRequest):
 
 
 @router.post("/channel/broadcast")
-async def manual_broadcast_channel_url():
+async def manual_broadcast_channel_url(_admin: str = Depends(require_admin)):
     """Manually broadcasts the active server webhook URL to the private Telegram URL channel."""
     result = await broadcast_url_to_private_channel()
     return {
@@ -945,6 +957,7 @@ async def manual_broadcast_channel_url():
 async def manual_match_purgatory_bid(
     purgatory_id: UUID,
     transaction_id: str,
+    _admin: str = Depends(require_admin),
     db: AsyncSession = Depends(get_db)
 ):
     """Allows an administrator to manually approve a stalled/complaint bid in Purgatory."""
@@ -999,6 +1012,7 @@ async def manual_match_purgatory_bid(
 @router.get("/mobile/complaints")
 async def mobile_list_complaints(
     status: str = Query(default="all", pattern="^(all|open|resolved)$"),
+    _auth: str = Depends(require_mobile_or_webhook_auth),
     db: AsyncSession = Depends(get_db)
 ):
     """
@@ -1051,6 +1065,7 @@ async def mobile_list_complaints(
 async def mobile_resolve_complaint(
     complaint_id: UUID,
     payload: MobileComplaintResolveRequest,
+    _auth: str = Depends(require_mobile_or_webhook_auth),
     db: AsyncSession = Depends(get_db)
 ):
     """
@@ -1190,6 +1205,7 @@ async def mobile_resolve_complaint(
 @router.post("/admin/simulate-sms")
 async def simulate_incoming_sms(
     payload: SimulateSmsRequest,
+    _admin: str = Depends(require_admin),
     db: AsyncSession = Depends(get_db)
 ):
     """GUI Tool: Simulates an incoming Telebirr SMS from the phone for rapid local testing."""

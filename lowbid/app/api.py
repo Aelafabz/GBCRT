@@ -1,21 +1,29 @@
+import hmac
+import logging
 import os
 import uuid
-import logging
 from decimal import Decimal
 from typing import Optional
 from uuid import UUID
 from datetime import datetime, timedelta, timezone
 
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, FSInputFile
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
 from pydantic import BaseModel, Field, condecimal
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 import redis.asyncio as redis
 
 from app.database import get_db
-from app.auth import get_current_user
+from app.auth import (
+    ADMIN_SESSION_COOKIE_NAME,
+    create_admin_session_token,
+    get_current_user,
+    require_admin,
+    verify_admin_session_token,
+)
 from app.bot import bot
+import app.config as config
 from app.config import (
     BOT_USERNAME,
     CHANNEL_ID,
@@ -28,6 +36,7 @@ from app.config import (
 from app.activity_service import SERVER_START_TIME, CURRENT_SESSION_ID, log_activity
 from app.validation import (
     check_rate_limit,
+    check_rate_limit_quota,
     is_user_registered,
     sanitize_text,
     validate_complaint_notes,
@@ -65,6 +74,10 @@ class UserComplaintCreateRequest(BaseModel):
     purgatory_id: Optional[UUID] = None
     reference_id: Optional[UUID] = None
     item_id: Optional[UUID] = None
+
+
+class AdminLoginRequest(BaseModel):
+    password: str = Field(..., min_length=1, max_length=256)
 
 
 class AdminCreateItemRequest(BaseModel):
@@ -631,11 +644,60 @@ async def place_bid(
 
 
 # -------------------------------------------------------------
-# Admin Dashboard Endpoints (f.1 Post Bid, f.2 View Bids, f.3 Activity & Uptime)
+# Admin Authentication & Dashboard Endpoints
 # -------------------------------------------------------------
 
+@router.get("/admin/auth/status")
+async def admin_auth_status(request: Request):
+    """Returns whether the caller holds a valid admin session."""
+    cookie_token = request.cookies.get(ADMIN_SESSION_COOKIE_NAME)
+    return {"authenticated": verify_admin_session_token(cookie_token)}
+
+
+@router.post("/admin/auth/login")
+async def admin_login(payload: AdminLoginRequest, request: Request, response: Response):
+    """Verifies the admin dashboard password and sets an HttpOnly session cookie."""
+    client_ip = request.client.host if request.client else "unknown"
+    if not await check_rate_limit_quota(
+        redis_client,
+        f"rate_limit:admin_login:{client_ip}",
+        max_attempts=5,
+        window_seconds=60,
+    ):
+        raise HTTPException(status_code=429, detail="Too many login attempts. Please wait a minute.")
+
+    if not config.ADMIN_DASHBOARD_PASSWORD or not hmac.compare_digest(
+        payload.password, config.ADMIN_DASHBOARD_PASSWORD
+    ):
+        raise HTTPException(status_code=401, detail="Invalid admin password.")
+
+    token = create_admin_session_token()
+    is_https = (
+        request.url.scheme == "https"
+        or request.headers.get("x-forwarded-proto", "").lower() == "https"
+    )
+    response.set_cookie(
+        key=ADMIN_SESSION_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        samesite="strict",
+        secure=is_https,
+        max_age=43200,
+    )
+    return {"status": "success", "authenticated": True}
+
+
+@router.post("/admin/auth/logout")
+async def admin_logout(response: Response):
+    response.delete_cookie(key=ADMIN_SESSION_COOKIE_NAME)
+    return {"status": "success", "authenticated": False}
+
+
 @router.post("/admin/upload-image")
-async def upload_item_image(file: UploadFile = File(...)):
+async def upload_item_image(
+    file: UploadFile = File(...),
+    _admin: str = Depends(require_admin),
+):
     """Uploads an auction item image to /uploads for dashboard posting."""
     orig_name = file.filename or "item.png"
     ext = os.path.splitext(orig_name)[1].lower()
@@ -664,6 +726,7 @@ async def upload_item_image(file: UploadFile = File(...)):
 @router.post("/admin/items")
 async def admin_create_and_publish_item(
     payload: AdminCreateItemRequest,
+    _admin: str = Depends(require_admin),
     db: AsyncSession = Depends(get_db)
 ):
     """
@@ -817,7 +880,10 @@ async def admin_create_and_publish_item(
 
 
 @router.get("/admin/auctions")
-async def admin_list_auctions(db: AsyncSession = Depends(get_db)):
+async def admin_list_auctions(
+    _admin: str = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
     """
     Returns comprehensive auction & bid statistics for the View Bids page:
     total bidders, confirmed bids, pending bids, total revenue, remaining deadline, winner.
@@ -915,7 +981,11 @@ async def admin_list_auctions(db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/admin/auctions/{item_id}/bids")
-async def admin_get_auction_bids(item_id: UUID, db: AsyncSession = Depends(get_db)):
+async def admin_get_auction_bids(
+    item_id: UUID,
+    _admin: str = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
     """Returns detailed confirmed & pending bids for a single auction item."""
     iid = str(item_id)
     conf_res = await db.execute(
@@ -970,6 +1040,7 @@ async def admin_get_auction_bids(item_id: UUID, db: AsyncSession = Depends(get_d
 async def admin_get_activity_and_uptime(
     event_type: Optional[str] = Query(default=None),
     limit: int = Query(default=100, ge=1, le=500),
+    _admin: str = Depends(require_admin),
     db: AsyncSession = Depends(get_db)
 ):
     """Returns server uptime/downtime metrics and recent system/approval activities."""

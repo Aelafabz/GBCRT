@@ -90,11 +90,13 @@ def get_channel_info() -> dict:
     }
     active_key = CHANNEL_STATE["active_channel"]
     active_url = channels[active_key]["url"]
+    enc_key = CHANNEL_STATE["encryption_key"] or ""
     return {
         "active_channel": active_key,
         "active_url": active_url,
         "encryption_enabled": CHANNEL_STATE["encryption_enabled"],
-        "encryption_key": CHANNEL_STATE["encryption_key"],
+        "encryption_key_configured": bool(enc_key),
+        "encryption_key_hint": f"••••{enc_key[-4:]}" if len(enc_key) >= 4 else ("Configured" if enc_key else "Not set"),
         "private_url_channel_id": CHANNEL_STATE["private_url_channel_id"],
         "broadcast_configured": bool(CHANNEL_STATE["private_url_channel_id"] and URL_BROADCAST_BOT_TOKEN),
         "last_url_broadcast": CHANNEL_STATE["last_url_broadcast"],

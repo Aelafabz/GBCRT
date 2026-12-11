@@ -302,8 +302,23 @@
       <button class="page-btn" id="nav-auctions" onclick="switchPage('auctions')">View Bids &amp; Auctions</button>
       <button class="page-btn" id="nav-activity" onclick="switchPage('activity')">Activity &amp; Uptime</button>
       <button class="btn btn-secondary btn-sm" onclick="refreshCurrentPage()">Refresh</button>
+      <button class="btn btn-copy btn-sm" id="logout-btn" onclick="adminLogout()" style="display: none;">Logout</button>
     </nav>
   </header>
+
+  <!-- Admin Authentication Gate -->
+  <div id="admin-login-overlay" class="modal-backdrop open" style="background: rgba(2, 6, 23, 0.94); z-index: 200;">
+    <div class="modal-box" style="max-width: 400px;">
+      <h2 style="font-size: 20px; font-weight: 800; margin-bottom: 6px;">Admin Dashboard Login</h2>
+      <p style="font-size: 13px; color: var(--text-muted); margin-bottom: 14px;">
+        Enter your <code>ADMIN_DASHBOARD_PASSWORD</code> to access auctions, payments, and telemetry.
+      </p>
+      <label class="field-label" for="admin-password-input">Admin Password</label>
+      <input type="password" id="admin-password-input" placeholder="Enter admin password" onkeydown="if (event.key === 'Enter') submitAdminLogin()" style="width: 100%; padding: 10px 12px; background: #131d2e; border: 1px solid var(--card-border); border-radius: 8px; color: #fff; font-size: 14px;">
+      <div id="admin-login-error" style="color: var(--hell); font-size: 12px; margin-top: 8px; min-height: 18px;"></div>
+      <button type="button" class="btn btn-primary" onclick="submitAdminLogin()" style="width: 100%; justify-content: center; margin-top: 8px; padding: 11px;">Sign In</button>
+    </div>
+  </div>
 
   <main class="container">
 
@@ -364,10 +379,9 @@
           </div>
           <div style="margin-top: 10px; display: flex; justify-content: space-between; align-items: center; font-size: 12px; flex-wrap: wrap; gap: 8px;">
             <span style="color: var(--text-muted);">
-              AES-256-GCM Key: <code id="active-key-text" style="color: #6ee7b7;">-</code>
+              AES-256-GCM Key: <code id="active-key-text" style="color: #6ee7b7;">-</code> (configured on server)
             </span>
             <span id="broadcast-status-text" style="color: var(--text-muted);">Last URL Broadcast: Never</span>
-            <button class="btn btn-copy" onclick="copyKey()">Copy Key</button>
           </div>
         </div>
       </div>
@@ -701,6 +715,71 @@
     let auctionsData = [];
     let liveUptimeBaseSeconds = 0;
     let liveUptimeFetchedAt = Date.now();
+    let isAuthenticated = false;
+
+    function setAuthState(authed) {
+      isAuthenticated = authed;
+      document.getElementById('admin-login-overlay').classList.toggle('open', !authed);
+      document.getElementById('logout-btn').style.display = authed ? 'inline-flex' : 'none';
+    }
+
+    async function apiFetch(url, options = {}) {
+      const resp = await fetch(url, { credentials: 'same-origin', ...options });
+      if (resp.status === 401) {
+        setAuthState(false);
+        throw new Error('Authentication required');
+      }
+      return resp;
+    }
+
+    async function checkAdminSession() {
+      try {
+        const resp = await fetch('/api/admin/auth/status', { credentials: 'same-origin' });
+        const data = await resp.json();
+        setAuthState(Boolean(data.authenticated));
+        if (data.authenticated) {
+          refreshCurrentPage();
+          fetchActivityMonitor();
+        }
+      } catch (e) {
+        setAuthState(false);
+      }
+    }
+
+    async function submitAdminLogin() {
+      const pwdInput = document.getElementById('admin-password-input');
+      const errEl = document.getElementById('admin-login-error');
+      const password = pwdInput.value;
+      errEl.innerText = '';
+      if (!password) {
+        errEl.innerText = 'Please enter the admin password.';
+        return;
+      }
+      try {
+        const resp = await fetch('/api/admin/auth/login', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password })
+        });
+        const data = await resp.json();
+        if (resp.ok && data.authenticated) {
+          pwdInput.value = '';
+          setAuthState(true);
+          refreshCurrentPage();
+          fetchActivityMonitor();
+        } else {
+          errEl.innerText = data.detail || 'Login failed.';
+        }
+      } catch (e) {
+        errEl.innerText = 'Network error: ' + e.message;
+      }
+    }
+
+    async function adminLogout() {
+      await fetch('/api/admin/auth/logout', { method: 'POST', credentials: 'same-origin' });
+      setAuthState(false);
+    }
 
     function escapeHtml(str) {
       return String(str ?? '')
@@ -748,8 +827,9 @@
     // Overview & Realms
     // ----------------------------------------------------------
     async function fetchDashboardData() {
+      if (!isAuthenticated) return;
       try {
-        const resp = await fetch('/api/telebirr/dashboard/info');
+        const resp = await apiFetch('/api/telebirr/dashboard/info');
         const data = await resp.json();
         currentData = data;
         renderDashboard(data);
@@ -772,7 +852,7 @@
       const ch = data.channel;
       document.getElementById('channel-select').value = ch.active_channel;
       document.getElementById('active-endpoint-text').innerText = ch.active_url;
-      document.getElementById('active-key-text').innerText = ch.encryption_key;
+      document.getElementById('active-key-text').innerText = ch.encryption_key_hint || (ch.encryption_key_configured ? 'Configured' : 'Not set');
       document.getElementById('channel-name-badge').innerText = ch.channels[ch.active_channel].name;
       const privInput = document.getElementById('private-channel-id-input');
       if (document.activeElement !== privInput && ch.private_url_channel_id) {
@@ -864,7 +944,7 @@
 
     async function changeChannel() {
       const selected = document.getElementById('channel-select').value;
-      await fetch('/api/telebirr/channel/config', {
+      await apiFetch('/api/telebirr/channel/config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ channel: selected })
@@ -875,7 +955,7 @@
     async function saveChannelSettings() {
       const selected = document.getElementById('channel-select').value;
       const privId = parseInt(document.getElementById('private-channel-id-input').value.trim(), 10);
-      await fetch('/api/telebirr/channel/config', {
+      await apiFetch('/api/telebirr/channel/config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -888,7 +968,7 @@
     }
 
     async function broadcastUrlNow() {
-      const resp = await fetch('/api/telebirr/channel/broadcast', { method: 'POST' });
+      const resp = await apiFetch('/api/telebirr/channel/broadcast', { method: 'POST' });
       const data = await resp.json();
       if (data.broadcast && data.broadcast.broadcasted) {
         alert('URL broadcasted & pinned to private channel:\n' + data.broadcast.webhook_url);
@@ -904,16 +984,10 @@
       alert('Endpoint URL copied: ' + txt);
     }
 
-    function copyKey() {
-      const txt = document.getElementById('active-key-text').innerText;
-      navigator.clipboard.writeText(txt);
-      alert('Encryption key copied');
-    }
-
     async function manualApprove(purgatoryId, claimedTxId) {
       const tx = prompt("Enter Telebirr Transaction ID to confirm & promote to Heaven:", claimedTxId || "CC49O55U1N");
       if (!tx) return;
-      const resp = await fetch(`/api/telebirr/admin/manual-match?purgatory_id=${purgatoryId}&transaction_id=${encodeURIComponent(tx)}`, {
+      const resp = await apiFetch(`/api/telebirr/admin/manual-match?purgatory_id=${purgatoryId}&transaction_id=${encodeURIComponent(tx)}`, {
         method: 'POST'
       });
       const data = await resp.json();
@@ -928,7 +1002,7 @@
       const name = document.getElementById('sim-name').value;
       const resDiv = document.getElementById('sim-result');
       resDiv.innerHTML = 'Sending...';
-      const resp = await fetch('/api/telebirr/admin/simulate-sms', {
+      const resp = await apiFetch('/api/telebirr/admin/simulate-sms', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ transaction_id: tx, amount, payer_phone: phone, payer_name: name })
@@ -988,7 +1062,7 @@
       formData.append('file', fileInput.files[0]);
       statusEl.innerText = 'Uploading image...';
       try {
-        const resp = await fetch('/api/admin/upload-image', { method: 'POST', body: formData });
+        const resp = await apiFetch('/api/admin/upload-image', { method: 'POST', body: formData });
         const data = await resp.json();
         if (resp.ok) {
           document.getElementById('post-image-url').value = data.image_url;
@@ -1041,7 +1115,7 @@
           duration_hours: hours || 24.0,
           deadline: deadlineVal ? new Date(deadlineVal).toISOString() : null
         };
-        const resp = await fetch('/api/admin/items', {
+        const resp = await apiFetch('/api/admin/items', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body)
@@ -1071,8 +1145,9 @@
     // Page 3 (f.2): View Bids & Auctions
     // ----------------------------------------------------------
     async function fetchAuctions() {
+      if (!isAuthenticated) return;
       try {
-        const resp = await fetch('/api/admin/auctions');
+        const resp = await apiFetch('/api/admin/auctions');
         const data = await resp.json();
         auctionsData = data.auctions || [];
         renderAuctionsTable();
@@ -1146,7 +1221,7 @@
       document.getElementById('auction-modal').classList.add('open');
 
       try {
-        const resp = await fetch(`/api/admin/auctions/${itemId}/bids`);
+        const resp = await apiFetch(`/api/admin/auctions/${itemId}/bids`);
         const data = await resp.json();
         const heaven = data.heaven_bids || [];
         const purg = data.purgatory_bids || [];
@@ -1182,9 +1257,10 @@
     // Page 4 (f.3): Activity & Uptime Monitor
     // ----------------------------------------------------------
     async function fetchActivityMonitor() {
+      if (!isAuthenticated) return;
       try {
         const filter = document.getElementById('activity-type-filter').value;
-        const resp = await fetch(`/api/admin/activity?event_type=${encodeURIComponent(filter)}&limit=100`);
+        const resp = await apiFetch(`/api/admin/activity?event_type=${encodeURIComponent(filter)}&limit=100`);
         const data = await resp.json();
 
         const up = data.uptime || {};
@@ -1262,11 +1338,11 @@
       }
     }, 1000);
 
-    // Initial load & auto-refresh
-    fetchDashboardData();
-    fetchActivityMonitor();
+    // Initial session check & auto-refresh
     updatePostPreview();
+    checkAdminSession();
     setInterval(() => {
+      if (!isAuthenticated) return;
       fetchDashboardData();
       if (currentPage === 'auctions') fetchAuctions();
       if (currentPage === 'activity') fetchActivityMonitor();

@@ -6,6 +6,7 @@ from typing import Any, Dict, Optional
 
 # In-memory rate-limit fallback when Redis is unavailable
 _MEMORY_RATE_LIMITS: Dict[str, float] = {}
+_MEMORY_RATE_COUNTERS: Dict[str, tuple[int, float]] = {}
 
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
@@ -133,8 +134,44 @@ async def check_rate_limit(redis_client, key: str, ttl_seconds: int = 2) -> bool
             pass
 
     now = time.monotonic()
+    # Prune expired entries occasionally
+    if len(_MEMORY_RATE_LIMITS) > 500:
+        expired = [k for k, v in _MEMORY_RATE_LIMITS.items() if v <= now]
+        for k in expired:
+            _MEMORY_RATE_LIMITS.pop(k, None)
     expires_at = _MEMORY_RATE_LIMITS.get(key, 0.0)
     if expires_at > now:
         return False
     _MEMORY_RATE_LIMITS[key] = now + ttl_seconds
     return True
+
+
+async def check_rate_limit_quota(
+    redis_client,
+    key: str,
+    max_attempts: int = 5,
+    window_seconds: int = 60,
+) -> bool:
+    """Sliding/fixed window quota rate limiter (e.g. max 5 login attempts per minute)."""
+    if redis_client is not None:
+        try:
+            count = await redis_client.incr(key)
+            if count == 1:
+                await redis_client.expire(key, window_seconds)
+            return count <= max_attempts
+        except Exception:
+            pass
+
+    now = time.monotonic()
+    if len(_MEMORY_RATE_COUNTERS) > 500:
+        expired = [k for k, (_, exp) in _MEMORY_RATE_COUNTERS.items() if exp <= now]
+        for k in expired:
+            _MEMORY_RATE_COUNTERS.pop(k, None)
+
+    count, expires_at = _MEMORY_RATE_COUNTERS.get(key, (0, 0.0))
+    if expires_at <= now:
+        _MEMORY_RATE_COUNTERS[key] = (1, now + window_seconds)
+        return True
+    new_count = count + 1
+    _MEMORY_RATE_COUNTERS[key] = (new_count, expires_at)
+    return new_count <= max_attempts

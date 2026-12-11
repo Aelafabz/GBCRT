@@ -90,6 +90,39 @@ if [ ! -f "$ENV_FILE" ]; then
     echo "==> Created $ENV_FILE from .env.example"
 fi
 
+# Ensure security secrets exist in lowbid/.env (generate random values if missing or placeholder)
+gen_secret() {
+    if command -v python3 >/dev/null 2>&1; then
+        python3 -c "import secrets; print(secrets.token_urlsafe(24))"
+    elif command -v openssl >/dev/null 2>&1; then
+        openssl rand -base64 24 | tr -d '/+=' | head -c 32
+    else
+        tr -dc 'A-Za-z0-9' </dev/urandom | head -c 32
+    fi
+}
+
+ensure_env_secret() {
+    key="$1"
+    placeholder="$2"
+    cur=$(awk -F= -v k="$key" '$1==k{print substr($0, index($0,$2)); exit}' "$ENV_FILE" || true)
+    if [ -z "$cur" ] || [ "$cur" = "$placeholder" ]; then
+        val=$(gen_secret)
+        if grep -q "^${key}=" "$ENV_FILE"; then
+            tmp="${ENV_FILE}.tmp.$$"
+            awk -v k="$key" -v v="$val" 'BEGIN{FS=OFS="="} $1==k{$0=k "=" v} {print}' "$ENV_FILE" > "$tmp" && cat "$tmp" > "$ENV_FILE" && rm -f "$tmp"
+        else
+            printf '%s=%s\n' "$key" "$val" >> "$ENV_FILE"
+        fi
+        echo "==> Generated $key in $ENV_FILE"
+    fi
+}
+
+ensure_env_secret "TELEBIRR_ENCRYPTION_KEY" "replace-with-random-32-byte-secret"
+ensure_env_secret "TELEBIRR_API_KEY" "replace-with-random-mobile-api-key"
+ensure_env_secret "ADMIN_DASHBOARD_PASSWORD" "replace-with-strong-admin-password"
+ensure_env_secret "ADMIN_API_TOKEN" "replace-with-random-admin-api-token"
+ensure_env_secret "ADMIN_SESSION_SECRET" "replace-with-random-session-secret"
+
 # Clean up containers only if previously launched directly from lowbid/ to avoid container_name conflict
 existing_proj=$($DOCKER inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' lub_postgres 2>/dev/null || true)
 if [ "$existing_proj" = "lowbid" ]; then

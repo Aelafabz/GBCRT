@@ -30,6 +30,7 @@ WORKDIR /code
 
 COPY --from=builder /opt/venv /opt/venv
 COPY --chown=appuser:appuser . .
+RUN mkdir -p /code/uploads && chown -R appuser:appuser /code/uploads
 
 USER appuser
 

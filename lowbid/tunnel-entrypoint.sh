@@ -51,10 +51,19 @@ update_env_file() {
 notify_app() {
     url="$1"
     payload=$(printf '{"channel":"production","production_url":"%s/api/telebirr/webhook","public_base_url":"%s"}' "$url" "$url")
+    admin_token="${ADMIN_API_TOKEN:-}"
+    if [ -z "$admin_token" ] && [ -f "$ENV_FILE" ]; then
+        admin_token=$(awk -F= '/^ADMIN_API_TOKEN=/{print substr($0, index($0,$2)); exit}' "$ENV_FILE" || true)
+    fi
+    if [ -z "$admin_token" ]; then
+        printf '[tunnel-sync] ADMIN_API_TOKEN not set; skipping HTTP sync (app reads %s)\n' "$ENV_FILE" >&2
+        return 0
+    fi
     i=0
     while [ "$i" -lt 30 ]; do
         if curl -fsS -X POST "${APP_INTERNAL_URL}/api/telebirr/channel/config" \
             -H "Content-Type: application/json" \
+            -H "X-Admin-Token: ${admin_token}" \
             -d "$payload" >/dev/null 2>&1; then
             printf '[tunnel-sync] Synced live URL to app: %s\n' "$url"
             return 0

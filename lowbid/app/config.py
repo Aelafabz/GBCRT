@@ -1,9 +1,13 @@
+import logging
 import os
+import secrets
 import time
 from typing import Optional
 from dotenv import load_dotenv, dotenv_values
 
 load_dotenv()
+
+_config_logger = logging.getLogger("config")
 
 _ENV_PATH = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -12,7 +16,7 @@ _ENV_PATH = os.path.join(
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 BOT_USERNAME = os.getenv("BOT_USERNAME", "")
-CHANNEL_ID = int(os.getenv("CHANNEL_ID", "0"))
+CHANNEL_ID = int(os.getenv("CHANNEL_ID", "0") or "0")
 PRIVATE_URL_CHANNEL_ID = int(os.getenv("PRIVATE_URL_CHANNEL_ID", "0") or "0")
 URL_BROADCAST_BOT_TOKEN = os.getenv("URL_BROADCAST_BOT_TOKEN", "") or BOT_TOKEN
 PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "http://localhost:8000").rstrip("/")
@@ -111,3 +115,25 @@ ADMIN_IDS = {
     for x in os.getenv("ADMIN_IDS", "").split(",")
     if x.strip().isdigit()
 }
+
+
+def _env_or_ephemeral(name: str, length_bytes: int = 24, log_value: bool = False) -> str:
+    val = os.getenv(name, "").strip()
+    if val:
+        return val
+    generated = secrets.token_urlsafe(length_bytes)
+    if log_value:
+        _config_logger.warning(
+            f"{name} is not set in .env; generated ephemeral secret for this session: {generated}"
+        )
+    else:
+        _config_logger.warning(
+            f"{name} is not set in .env; generated ephemeral secret for this session."
+        )
+    return generated
+
+
+ADMIN_DASHBOARD_PASSWORD = _env_or_ephemeral("ADMIN_DASHBOARD_PASSWORD", 18, log_value=True)
+ADMIN_API_TOKEN = _env_or_ephemeral("ADMIN_API_TOKEN", 24, log_value=False)
+TELEBIRR_API_KEY = _env_or_ephemeral("TELEBIRR_API_KEY", 24, log_value=True)
+ADMIN_SESSION_SECRET = _env_or_ephemeral("ADMIN_SESSION_SECRET", 32, log_value=False)
