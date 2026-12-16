@@ -15,7 +15,7 @@ import okhttp3.Request
 import java.util.concurrent.TimeUnit
 
 sealed class UrlSyncResult {
-    data class Updated(val newWebhookUrl: String, val source: String) : UrlSyncResult()
+    data class Updated(val newWebhookUrl: String, val source: String, val issuedAt: String = "") : UrlSyncResult()
     data class Unchanged(val currentUrl: String) : UrlSyncResult()
     data class NotConfigured(val reason: String) : UrlSyncResult()
     data class Error(val message: String) : UrlSyncResult()
@@ -39,7 +39,9 @@ class PrivateChannelSyncService {
             val tgResult = fetchFromTelegramPrivateChannel(settings)
             if (tgResult is UrlSyncResult.Updated) {
                 if (tgResult.newWebhookUrl != settings.webhookUrl) {
-                    prefs.updateWebhookUrl(tgResult.newWebhookUrl)
+                    if (!prefs.acceptUrl(tgResult.newWebhookUrl, tgResult.issuedAt)) {
+                        return@withContext UrlSyncResult.Error("Ignored an older URL broadcast.")
+                    }
                     AppRuntimeState.setLastSyncMessage("URL synced from Telegram private channel: ${tgResult.newWebhookUrl}")
                     return@withContext tgResult
                 }
@@ -55,7 +57,9 @@ class PrivateChannelSyncService {
             val feedResult = fetchFromCustomFeed(settings)
             if (feedResult is UrlSyncResult.Updated) {
                 if (feedResult.newWebhookUrl != settings.webhookUrl) {
-                    prefs.updateWebhookUrl(feedResult.newWebhookUrl)
+                    if (!prefs.acceptUrl(feedResult.newWebhookUrl, feedResult.issuedAt)) {
+                        return@withContext UrlSyncResult.Error("Ignored an older URL broadcast.")
+                    }
                     AppRuntimeState.setLastSyncMessage("URL synced from private feed: ${feedResult.newWebhookUrl}")
                     return@withContext feedResult
                 }
@@ -90,7 +94,7 @@ class PrivateChannelSyncService {
                 val text = pinned.get("text")?.asString
                     ?: return UrlSyncResult.Error("Pinned broadcast message has no text.")
 
-                parseBroadcastText(text, settings.encryptionKey, "Telegram Private Channel")
+                parseBroadcastText(text, settings.urlSyncKey, "Telegram Private Channel")
             }
         } catch (e: Exception) {
             Log.w(tag, "Telegram private channel sync failed: ${e.message}")
@@ -107,42 +111,18 @@ class PrivateChannelSyncService {
                 if (!resp.isSuccessful) {
                     return UrlSyncResult.Error("Private feed HTTP ${resp.code}")
                 }
-                parseBroadcastText(body, settings.encryptionKey, "Private Feed URL")
+                parseBroadcastText(body, settings.urlSyncKey, "Private Feed URL")
             }
         } catch (e: Exception) {
             UrlSyncResult.Error(e.localizedMessage ?: "Private feed sync error")
         }
     }
 
-    internal fun parseBroadcastText(rawText: String, encryptionKey: String, source: String): UrlSyncResult {
-        val cleaned = rawText.trim()
-        val jsonPart = if (cleaned.startsWith("#GIBI_URL_SYNC")) {
-            cleaned.substringAfter("\n").trim()
-        } else {
-            cleaned
-        }
-
-        val obj: JsonObject = try {
-            JsonParser.parseString(jsonPart).asJsonObject
+    internal fun parseBroadcastText(rawText: String, urlKey: String, source: String): UrlSyncResult =
+        try {
+            val link = UrlBroadcast.decode(rawText, urlKey)
+            UrlSyncResult.Updated(link.webhookUrl, source, link.issuedAt)
         } catch (e: Exception) {
-            return UrlSyncResult.Error("Invalid broadcast payload JSON")
+            UrlSyncResult.Error("Rejected URL broadcast: ${e.message}")
         }
-
-        val payloadObj: JsonObject = if (obj.has("ciphertext") && obj.has("iv")) {
-            val envelope = gson.fromJson(obj, EncryptedEnvelope::class.java)
-            val plain = CryptoManager.decrypt(envelope, encryptionKey)
-            JsonParser.parseString(plain).asJsonObject
-        } else {
-            obj
-        }
-
-        val webhookUrl = payloadObj.get("webhook_url")?.asString?.trim()
-            ?: payloadObj.get("public_base_url")?.asString?.trim()?.trimEnd('/')?.let { "$it/api/telebirr/webhook" }
-
-        if (webhookUrl.isNullOrBlank() || (!webhookUrl.startsWith("http://") && !webhookUrl.startsWith("https://"))) {
-            return UrlSyncResult.Error("Broadcast payload did not contain a valid webhook_url")
-        }
-
-        return UrlSyncResult.Updated(webhookUrl, source)
-    }
 }

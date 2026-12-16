@@ -118,6 +118,7 @@ ensure_env_secret() {
 }
 
 ensure_env_secret "TELEBIRR_ENCRYPTION_KEY" "replace-with-random-32-byte-secret"
+ensure_env_secret "URL_SYNC_KEY" "replace-with-random-url-sync-key"
 ensure_env_secret "TELEBIRR_API_KEY" "replace-with-random-mobile-api-key"
 ensure_env_secret "ADMIN_DASHBOARD_PASSWORD" "replace-with-strong-admin-password"
 ensure_env_secret "ADMIN_API_TOKEN" "replace-with-random-admin-api-token"

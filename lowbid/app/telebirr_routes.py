@@ -35,6 +35,8 @@ from app.telebirr_service import (
     names_match_loosely
 )
 
+from app.payments import extract_transaction_id, is_incoming_payment, notify_payment
+
 logger = logging.getLogger("telebirr_routes")
 
 router = APIRouter(prefix="/api/telebirr", tags=["telebirr"])
@@ -166,10 +168,13 @@ async def receive_telebirr_sms_webhook(
         return {"status": "ignored", "reason": "No financial transaction amount parsed."}
 
     amount = Decimal(str(amount_val))
-    tx_id = (parsed.get("transaction_id") or f"TX-{queue_id[:12]}").strip().upper()
+    tx_id = extract_transaction_id(raw_body)
     payer_phone = parsed.get("sender_phone") or parsed.get("payer_phone")
     payer_name = parsed.get("payer_or_sender") or parsed.get("payer_name")
-    txn_type = parsed.get("transaction_type") or "RECEIVED"
+    txn_type = parsed.get("transaction_type")
+    if not tx_id or not is_incoming_payment(raw_body, txn_type):
+        logger.warning(f"Ignored SMS {queue_id}: not an incoming payment with a transaction number.")
+        return {"status": "ignored", "reason": "Not a verifiable incoming payment."}
     balance = Decimal(str(parsed["balance"])) if parsed.get("balance") is not None else None
 
     async with db.begin():
@@ -218,6 +223,8 @@ async def receive_telebirr_sms_webhook(
             payer_name=payer_name
         )
 
+    await notify_payment(promotion)
+
     return {
         "status": "success",
         "transaction_id": tx_id,
@@ -243,298 +250,7 @@ async def submit_bid_to_purgatory(
     - Allows temporary Name/Phone override without overwriting registered profile unless requested.
     - Multiple distinct bids on the same item are verified on a First-Come-First-Serve basis.
     """
-    user_id = int(user["id"])
-    username = sanitize_text(user.get("username") or f"user_{user_id}", max_len=100)
-
-    try:
-        clean_phone = validate_ethiopian_phone(payload.telebirr_phone)
-        clean_name = validate_full_name(payload.telebirr_name) if payload.telebirr_name and payload.telebirr_name.strip() else None
-        clean_tx = validate_tx_id(payload.claimed_tx_id)
-        clean_bid_amount = validate_bid_amount(payload.bid_amount)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-
-    clean_idem = sanitize_text(payload.idempotency_key, max_len=80) if payload.idempotency_key else None
-    idem_cache_key = f"{user_id}:{clean_idem}" if clean_idem else None
-    if idem_cache_key and idem_cache_key in _IDEMPOTENCY_CACHE:
-        return _IDEMPOTENCY_CACHE[idem_cache_key]
-
-    async with db.begin():
-        # Check idempotency key in DB (handles pending bids across server workers)
-        if clean_idem:
-            existing_idem = await db.execute(
-                text("""
-                    SELECT purgatory_id, created_at, status, bid_amount
-                    FROM bids_purgatory
-                    WHERE user_id = :user_id AND idempotency_key = :idem
-                    LIMIT 1
-                """),
-                {"user_id": user_id, "idem": clean_idem}
-            )
-            prev_row = existing_idem.mappings().first()
-            if prev_row:
-                created_iso = (
-                    prev_row["created_at"].isoformat()
-                    if hasattr(prev_row["created_at"], "isoformat")
-                    else str(prev_row["created_at"])
-                )
-                return {
-                    "status": "pending_verification",
-                    "purgatory_id": str(prev_row["purgatory_id"]),
-                    "created_at": created_iso,
-                    "duplicate_prevented": True,
-                    "message": "Your bid was already received and is awaiting payment verification."
-                }
-
-        # Ensure user exists; only fill profile if empty or explicitly saving to profile
-        existing_user_res = await db.execute(
-            text("SELECT telebirr_phone, telebirr_name, is_banned FROM users WHERE user_id = :uid"),
-            {"uid": user_id}
-        )
-        existing_user = existing_user_res.mappings().first()
-        if existing_user and existing_user["is_banned"]:
-            raise HTTPException(status_code=403, detail="Your account is restricted from bidding.")
-
-        if not existing_user:
-            await db.execute(
-                text("""
-                    INSERT INTO users (user_id, username, telebirr_phone, telebirr_name)
-                    VALUES (:user_id, :username, :phone, :name)
-                """),
-                {"user_id": user_id, "username": username, "phone": clean_phone, "name": clean_name}
-            )
-        elif payload.save_to_profile or not existing_user["telebirr_phone"]:
-            await db.execute(
-                text("""
-                    UPDATE users
-                    SET username = :username,
-                        telebirr_phone = :phone,
-                        telebirr_name = COALESCE(:name, telebirr_name)
-                    WHERE user_id = :user_id
-                """),
-                {"user_id": user_id, "username": username, "phone": clean_phone, "name": clean_name}
-            )
-        else:
-            await db.execute(
-                text("UPDATE users SET username = :username WHERE user_id = :user_id"),
-                {"user_id": user_id, "username": username}
-            )
-
-        is_pg = bool(db.bind and db.bind.dialect.name == "postgresql")
-        share_clause = "FOR SHARE" if is_pg else ""
-        lock_clause = "FOR UPDATE SKIP LOCKED" if is_pg else ""
-
-        # Check auction item validity
-        item_res = await db.execute(
-            text(f"SELECT item_id, title, status, deadline, ticket_price_etb FROM items WHERE item_id = :item_id {share_clause}"),
-            {"item_id": str(payload.item_id)}
-        )
-        item = item_res.mappings().first()
-        item_deadline = item["deadline"] if item else None
-        if isinstance(item_deadline, str):
-            item_deadline = datetime.fromisoformat(item_deadline.replace("Z", "+00:00"))
-        if item_deadline and item_deadline.tzinfo is None:
-            item_deadline = item_deadline.replace(tzinfo=timezone.utc)
-        if not item or item["status"] != "active" or item_deadline <= datetime.now(timezone.utc):
-            raise HTTPException(status_code=400, detail="Auction has ended or is inactive.")
-
-        ticket_price = Decimal(str(item["ticket_price_etb"]))
-
-        # Prevent duplicate exact bid amount in confirmed bids OR active pending bids for this item
-        dup_bid = await db.execute(
-            text("SELECT bid_id FROM bids WHERE item_id = :item_id AND user_id = :user_id AND bid_amount = :bid_amount"),
-            {"item_id": str(payload.item_id), "user_id": user_id, "bid_amount": float(clean_bid_amount)}
-        )
-        if dup_bid.scalar():
-            raise HTTPException(status_code=409, detail="You already have a confirmed bid of this exact amount on this item.")
-
-        dup_pending = await db.execute(
-            text("""
-                SELECT purgatory_id FROM bids_purgatory
-                WHERE item_id = :item_id
-                  AND user_id = :user_id
-                  AND bid_amount = :bid_amount
-                  AND status IN ('pending_match', 'complaint_submitted')
-                LIMIT 1
-            """),
-            {"item_id": str(payload.item_id), "user_id": user_id, "bid_amount": float(clean_bid_amount)}
-        )
-        if dup_pending.scalar():
-            raise HTTPException(
-                status_code=409,
-                detail="You already have a pending bid with this exact amount. Please enter a different amount."
-            )
-
-        # --- INSTANT MATCH ATTEMPT (FIFO by received_at ASC) ---
-        sms_match = None
-        if clean_tx:
-            sms_res = await db.execute(
-                text(f"""
-                    SELECT sms_id, transaction_id, amount
-                    FROM telebirr_sms_payments
-                    WHERE transaction_id = :clean_tx
-                      AND amount = :ticket_price
-                      AND matched_status = 'unmatched'
-                    ORDER BY received_at ASC
-                    LIMIT 1
-                    {lock_clause}
-                """),
-                {"clean_tx": clean_tx, "ticket_price": float(ticket_price)}
-            )
-            sms_match = sms_res.mappings().first()
-
-        if not sms_match and clean_phone:
-            cand_res = await db.execute(
-                text("""
-                    SELECT sms_id, transaction_id, amount, payer_phone, payer_name
-                    FROM telebirr_sms_payments
-                    WHERE amount = :ticket_price
-                      AND matched_status = 'unmatched'
-                    ORDER BY received_at ASC
-                    LIMIT 50
-                """),
-                {"ticket_price": float(ticket_price)}
-            )
-            candidates = [
-                row for row in cand_res.mappings().all()
-                if match_masked_or_full_phone(row["payer_phone"], clean_phone)
-            ]
-            if candidates:
-                name_matched = [c for c in candidates if names_match_loosely(c["payer_name"], clean_name)]
-                chosen = name_matched[0] if name_matched else candidates[0]
-                if is_pg:
-                    locked = await db.execute(
-                        text("""
-                            SELECT sms_id, transaction_id, amount
-                            FROM telebirr_sms_payments
-                            WHERE sms_id = :sms_id
-                              AND matched_status = 'unmatched'
-                            FOR UPDATE SKIP LOCKED
-                        """),
-                        {"sms_id": chosen["sms_id"]}
-                    )
-                    sms_match = locked.mappings().first()
-                else:
-                    sms_match = chosen
-
-        # If unmatched SMS already arrived -> verify immediately
-        if sms_match:
-            tx_id = sms_match["transaction_id"]
-            t_res = await db.execute(
-                text("""
-                    INSERT INTO tickets (ticket_id, provider, transaction_id, item_id, user_id, amount_etb, status, used_at)
-                    VALUES (:tid, 'telebirr', :tx_id, :item_id, :user_id, :amount, 'used', CURRENT_TIMESTAMP)
-                    ON CONFLICT (transaction_id) DO UPDATE SET status = 'used'
-                    RETURNING ticket_id
-                """),
-                {
-                    "tid": str(uuid.uuid4()),
-                    "tx_id": tx_id,
-                    "item_id": str(payload.item_id),
-                    "user_id": user_id,
-                    "amount": float(ticket_price),
-                }
-            )
-            ticket_id = t_res.scalar()
-
-            b_res = await db.execute(
-                text("""
-                    INSERT INTO bids (bid_id, item_id, user_id, bid_amount, ticket_id)
-                    VALUES (:bid_id, :item_id, :user_id, :bid_amount, :ticket_id)
-                    RETURNING bid_id
-                """),
-                {
-                    "bid_id": str(uuid.uuid4()),
-                    "item_id": str(payload.item_id),
-                    "user_id": user_id,
-                    "bid_amount": float(clean_bid_amount),
-                    "ticket_id": ticket_id,
-                }
-            )
-            bid_id = b_res.scalar()
-
-            await db.execute(
-                text("UPDATE telebirr_sms_payments SET matched_status = 'matched_purgatory' WHERE transaction_id = :tx_id"),
-                {"tx_id": tx_id}
-            )
-
-            await log_activity(
-                db,
-                event_type="auto_approval",
-                actor="instant_match",
-                summary=f"Instant payment match for bid {clean_bid_amount:.2f} ETB on '{item['title']}' (Txn: {tx_id})",
-                details={
-                    "bid_id": str(bid_id),
-                    "user_id": user_id,
-                    "item_id": str(payload.item_id),
-                    "transaction_id": tx_id,
-                    "bid_amount": float(clean_bid_amount),
-                },
-            )
-
-            resp = {
-                "status": "confirmed",
-                "bid_id": str(bid_id),
-                "transaction_id": tx_id,
-                "bid_amount": float(clean_bid_amount),
-                "message": f"Payment verified! Your bid of {clean_bid_amount:.2f} ETB is confirmed and active."
-            }
-            if idem_cache_key:
-                _IDEMPOTENCY_CACHE[idem_cache_key] = resp
-                if len(_IDEMPOTENCY_CACHE) > 2000:
-                    _IDEMPOTENCY_CACHE.clear()
-            return resp
-
-        # Otherwise, queue into Purgatory (internal) waiting for FCFS payment verification
-        purgatory_id = str(uuid.uuid4())
-        purgatory_res = await db.execute(
-            text("""
-                INSERT INTO bids_purgatory (
-                    purgatory_id, item_id, user_id, telebirr_phone, telebirr_name,
-                    claimed_tx_id, claimed_amount, bid_amount, status, idempotency_key
-                )
-                VALUES (
-                    :purgatory_id, :item_id, :user_id, :phone, :name,
-                    :tx_id, :amount, :bid_amount, 'pending_match', :idem
-                )
-                RETURNING purgatory_id, created_at
-            """),
-            {
-                "purgatory_id": purgatory_id,
-                "item_id": str(payload.item_id),
-                "user_id": user_id,
-                "phone": clean_phone,
-                "name": clean_name,
-                "tx_id": clean_tx,
-                "amount": float(ticket_price),
-                "bid_amount": float(clean_bid_amount),
-                "idem": clean_idem,
-            }
-        )
-        row = purgatory_res.mappings().first()
-
-        await log_activity(
-            db,
-            event_type="bid_submitted",
-            actor=f"user:{user_id}",
-            summary=f"Bid {clean_bid_amount:.2f} ETB queued awaiting payment for '{item['title']}'",
-            details={
-                "purgatory_id": purgatory_id,
-                "user_id": user_id,
-                "item_id": str(payload.item_id),
-                "phone": clean_phone,
-                "bid_amount": float(clean_bid_amount),
-            },
-        )
-
-        created_iso = row["created_at"].isoformat() if hasattr(row["created_at"], "isoformat") else str(row["created_at"])
-        return {
-            "status": "pending_verification",
-            "purgatory_id": str(row["purgatory_id"]),
-            "bid_amount": float(clean_bid_amount),
-            "created_at": created_iso,
-            "message": "Bid submitted! Awaiting Telebirr payment verification (processed first-come, first-served)."
-        }
+    raise HTTPException(status_code=410, detail="Bidding now happens in the bot chat. Open the auction from the channel.")
 
 
 # -------------------------------------------------------------
@@ -1006,6 +722,7 @@ async def manual_match_purgatory_bid(
             {"p_id": str(purgatory_id), "rnotes": f"Approved manually with Txn {clean_tx}"}
         )
 
+    await notify_payment(promotion)
     return {"status": "success", "message": "Bid manually approved and transferred to Heaven!", "details": promotion}
 
 
@@ -1072,6 +789,8 @@ async def mobile_resolve_complaint(
     Resolves a customer complaint from the Mobile App Complaints Tab (or Admin Dashboard).
     Supports 'approve' (promotes linked pending/expired bid to active) or 'reject'.
     """
+    if payload.action == "approve" and _auth == "mobile_api_key":
+        raise HTTPException(status_code=403, detail="Approve from the admin dashboard.")
     clean_notes = sanitize_text(payload.resolution_notes or "", max_len=500, allow_newlines=True)
     try:
         clean_tx = validate_tx_id(payload.transaction_id)
@@ -1251,6 +970,8 @@ async def simulate_incoming_sms(
             payer_phone=payer_phone,
             payer_name=payer_name,
         )
+
+    await notify_payment(promotion)
 
     return {
         "status": "success",

@@ -3,8 +3,7 @@ FROM python:3.11-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PORT=8080 \
-    MOCK_STATUS=200 \
-    TELEBIRR_ENCRYPTION_KEY=telebirr-secret-encryption-key-2026!
+    MOCK_STATUS=200
 
 RUN pip install --no-cache-dir cryptography>=42.0.0
 

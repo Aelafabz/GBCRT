@@ -27,7 +27,7 @@ class TelebirrStandardEngine : SmsFilterParserEngine {
         if (includedSenders.isNotEmpty()) {
             val isIncluded = includedSenders.any { included ->
                 val normIn = included.trim().lowercase()
-                normIn.isNotEmpty() && (normalizedSender.contains(normIn) || normIn.contains(normalizedSender))
+                normalizedSender == normIn
             }
             if (!isIncluded) {
                 return FilterEvaluation(false, "Sender not in included list")

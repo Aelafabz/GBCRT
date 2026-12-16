@@ -753,6 +753,8 @@ async def admin_create_and_publish_item(
     else:
         deadline = datetime.now(timezone.utc) + timedelta(hours=float(payload.duration_hours or 24.0))
 
+    if payload.ticket_price_etb not in (25, 50, 100):
+        raise HTTPException(status_code=400, detail="Ticket price must be 25, 50 or 100 ETB.")
     item_id = str(uuid.uuid4())
     ticket_price = float(payload.ticket_price_etb)
 

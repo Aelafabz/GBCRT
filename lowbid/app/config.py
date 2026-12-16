@@ -96,10 +96,17 @@ DATABASE_URL = os.getenv(
 )
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 
-TELEBIRR_ENCRYPTION_KEY = os.getenv(
-    "TELEBIRR_ENCRYPTION_KEY",
-    "telebirr-secret-encryption-key-2026!"
-)
+def _required_key(name: str) -> str:
+    val = os.getenv(name, "").strip()
+    if len(val) < 24 or val.startswith("replace-with") or val == "telebirr-secret-encryption-key-2026!":
+        raise RuntimeError(f"{name} must be set to your own random value (24+ characters).")
+    return val
+
+
+TELEBIRR_ENCRYPTION_KEY = _required_key("TELEBIRR_ENCRYPTION_KEY")
+URL_SYNC_KEY = _required_key("URL_SYNC_KEY")
+if URL_SYNC_KEY == TELEBIRR_ENCRYPTION_KEY:
+    raise RuntimeError("URL_SYNC_KEY must differ from TELEBIRR_ENCRYPTION_KEY.")
 
 MERCHANT_ACCOUNT_HOLDER = os.getenv("MERCHANT_ACCOUNT_HOLDER", "LUB Auctions Ethiopia")
 MERCHANT_ACCOUNTS = {

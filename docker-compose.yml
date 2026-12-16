@@ -12,7 +12,7 @@ services:
     environment:
       PORT: 8080
       MOCK_STATUS: ${MOCK_STATUS:-200}
-      TELEBIRR_ENCRYPTION_KEY: ${TELEBIRR_ENCRYPTION_KEY:-telebirr-secret-encryption-key-2026!}
+      TELEBIRR_ENCRYPTION_KEY: ${TELEBIRR_ENCRYPTION_KEY:-}
     ports:
       - "${MOCK_SERVER_PORT:-8080}:8080"
     healthcheck:

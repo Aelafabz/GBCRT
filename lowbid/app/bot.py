@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from uuid import UUID
 
 from aiogram import Bot, Dispatcher, F
-from aiogram.filters import CommandStart, CommandObject, Command
+from aiogram.filters import CommandStart, CommandObject, Command, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
@@ -22,6 +22,7 @@ from sqlalchemy import text
 from app.activity_service import log_activity
 from app.config import BOT_TOKEN, get_webapp_url
 from app.database import AsyncSessionLocal
+from app.config import MERCHANT_ACCOUNTS, MERCHANT_ACCOUNT_HOLDER
 from app.validation import (
     is_user_registered,
     sanitize_text,
@@ -29,12 +30,18 @@ from app.validation import (
     validate_ethiopian_phone,
     validate_full_name,
     validate_tx_id,
+    validate_bid_amount,
+    check_rate_limit_quota,
 )
 
 logger = logging.getLogger("userbot")
 
 bot = Bot(token=BOT_TOKEN) if BOT_TOKEN else None
 dp = Dispatcher(storage=MemoryStorage())
+
+from app.payments import (  # noqa: E402
+    extract_transaction_id, lock_transaction, notify_payment, reconcile_sms_with_purgatory,
+)
 
 BTN_AUCTIONS = "Active Auctions"
 BTN_MY_BIDS = "My Bids"
@@ -82,63 +89,15 @@ async def cancel_flow(message: Message, state: FSMContext):
 @dp.message(CommandStart(deep_link=True))
 async def handle_deep_link(message: Message, command: CommandObject, state: FSMContext):
     await state.clear()
-    payload = sanitize_text(command.args or "", max_len=100)
-    if not payload.startswith("item_"):
-        await message.answer("Invalid auction link.", reply_markup=main_menu_keyboard())
-        return
-
-    raw_item_id = payload[5:]
     try:
-        item_uuid = str(UUID(raw_item_id))
+        payload = command.args or ""
+        if not payload.startswith("item_"):
+            raise ValueError
+        item_id = str(UUID(payload[5:]))
     except ValueError:
         await message.answer("Invalid auction link.", reply_markup=main_menu_keyboard())
         return
-
-    async with AsyncSessionLocal() as db:
-        res = await db.execute(
-            text("SELECT title, description, status, deadline, ticket_price_etb FROM items WHERE item_id = :item_id"),
-            {"item_id": item_uuid},
-        )
-        item = res.mappings().first()
-
-    if not item or item["status"] != "active":
-        await message.answer("This auction is closed or no longer available.", reply_markup=main_menu_keyboard())
-        return
-
-    deadline = item["deadline"]
-    if isinstance(deadline, str):
-        deadline = datetime.fromisoformat(deadline.replace("Z", "+00:00"))
-    if deadline and deadline.tzinfo is None:
-        deadline = deadline.replace(tzinfo=timezone.utc)
-    if deadline and deadline <= datetime.now(timezone.utc):
-        await message.answer("This auction has already ended.", reply_markup=main_menu_keyboard())
-        return
-
-    user_row = await _fetch_user(message.from_user.id)
-    registered_hint = (
-        f"Your saved profile ({user_row['telebirr_name']} - {user_row['telebirr_phone']}) will be autofilled."
-        if is_user_registered(user_row)
-        else "Tip: Register your Name & Phone via 'Register / Edit Profile' so your details autofill automatically."
-    )
-
-    target_webapp_url = f"{get_webapp_url()}?item_id={item_uuid}"
-    kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(
-            text=f"Bid on {item['title']} ({float(item['ticket_price_etb']):.2f} ETB)",
-            web_app=WebAppInfo(url=target_webapp_url),
-        )]
-    ])
-
-    desc_line = f"\nDetails: {item['description']}" if item["description"] else ""
-    await message.answer(
-        f"You are bidding on **{item['title']}**.{desc_line}\n"
-        f"Ticket Fee: `{float(item['ticket_price_etb']):.2f} ETB`\n"
-        f"Deadline: `{deadline.strftime('%Y-%m-%d %H:%M UTC')}`\n\n"
-        f"{registered_hint}\n\n"
-        f"Tap below to open the bidding page:",
-        reply_markup=kb,
-        parse_mode="Markdown",
-    )
+    await start_order(message, state, item_id)
 
 
 @dp.message(CommandStart())
@@ -312,7 +271,7 @@ async def list_active_auctions(message: Message, state: FSMContext):
         buttons.append([
             InlineKeyboardButton(
                 text=f"Bid: {item['title']} ({price:.2f} ETB)",
-                web_app=WebAppInfo(url=f"{base_url}?item_id={iid}"),
+                callback_data=f"order:{iid}",
             )
         ])
 
@@ -587,3 +546,152 @@ async def process_complaint_notes(message: Message, state: FSMContext):
         reply_markup=main_menu_keyboard(),
         parse_mode="Markdown",
     )
+
+
+# -------------------------------------------------------------
+# Chat payment flow: choose bid -> pay -> paste SMS
+# (appended to app/bot.py; the pending order lives in bids_purgatory)
+# -------------------------------------------------------------
+
+class OrderStates(StatesGroup):
+    waiting_bid = State()
+
+
+async def _open_item(db, item_id: str):
+    res = await db.execute(
+        text("""SELECT title, ticket_price_etb FROM items
+                WHERE item_id = :i AND status = 'active' AND deadline > CURRENT_TIMESTAMP"""),
+        {"i": item_id},
+    )
+    return res.mappings().first()
+
+
+async def start_order(message: Message, state: FSMContext, item_id: str):
+    async with AsyncSessionLocal() as db:
+        item = await _open_item(db, item_id)
+    if not item:
+        await message.answer("This auction is closed or unavailable.", reply_markup=main_menu_keyboard())
+        return
+    await state.set_state(OrderStates.waiting_bid)
+    await state.update_data(item_id=item_id)
+    await message.answer(
+        f"{item['title']}\nTicket price: {float(item['ticket_price_etb']):.0f} ETB (one ticket = one bid)\n\n"
+        "Type your bid amount (for example 14.27), or /cancel."
+    )
+
+
+@dp.callback_query(F.data.startswith("order:"))
+async def order_from_list(callback: CallbackQuery, state: FSMContext):
+    await callback.answer()
+    await start_order(callback.message, state, callback.data.split(":", 1)[1])
+
+
+@dp.message(OrderStates.waiting_bid)
+async def receive_bid_amount(message: Message, state: FSMContext):
+    try:
+        amount = validate_bid_amount((message.text or "").strip())
+    except ValueError as exc:
+        await message.answer(f"{exc} Try again, or /cancel.")
+        return
+    item_id = (await state.get_data())["item_id"]
+    uid = message.from_user.id
+    username = sanitize_text(message.from_user.username or f"user_{uid}", max_len=100)
+
+    async with AsyncSessionLocal() as db:
+        async with db.begin():
+            item = await _open_item(db, item_id)
+            if not item:
+                await state.clear()
+                await message.answer("This auction has closed. Do not send payment.")
+                return
+            await db.execute(
+                text("""INSERT INTO users (user_id, username) VALUES (:u, :n)
+                        ON CONFLICT (user_id) DO UPDATE SET username = EXCLUDED.username"""),
+                {"u": uid, "n": username},
+            )
+            user = (await db.execute(
+                text("SELECT telebirr_phone, telebirr_name, is_banned FROM users WHERE user_id = :u"),
+                {"u": uid},
+            )).mappings().first()
+            if user["is_banned"]:
+                await state.clear()
+                await message.answer("Your account is restricted from bidding.")
+                return
+            params = {"u": uid, "i": item_id, "a": float(amount)}
+            taken = (await db.execute(
+                text("""SELECT 1 FROM bids WHERE user_id = :u AND item_id = :i AND bid_amount = :a
+                        UNION ALL
+                        SELECT 1 FROM bids_purgatory WHERE user_id = :u AND item_id = :i AND bid_amount = :a
+                          AND status IN ('pending_match', 'complaint_submitted')
+                          AND claimed_tx_id IS NOT NULL"""),
+                params,
+            )).first()
+            if taken:
+                await message.answer("You already have that bid on this item. Type a different amount.")
+                return
+            # Only one unpaid order per user, so a pasted SMS is never ambiguous.
+            await db.execute(
+                text("""DELETE FROM bids_purgatory
+                        WHERE user_id = :u AND status = 'pending_match' AND claimed_tx_id IS NULL"""),
+                {"u": uid},
+            )
+            await db.execute(
+                text("""INSERT INTO bids_purgatory (purgatory_id, item_id, user_id, telebirr_phone,
+                            telebirr_name, claimed_amount, bid_amount, status)
+                        VALUES (:p, :i, :u, :phone, :name, :price, :a, 'pending_match')"""),
+                {**params, "p": str(uuid.uuid4()), "phone": user["telebirr_phone"] or "",
+                 "name": user["telebirr_name"], "price": float(item["ticket_price_etb"])},
+            )
+    await state.clear()
+    await message.answer(
+        f"Send exactly {float(item['ticket_price_etb']):.0f} ETB by Telebirr to "
+        f"{MERCHANT_ACCOUNTS['telebirr']['account']} ({MERCHANT_ACCOUNT_HOLDER}).\n\n"
+        "Then paste the whole Telebirr SMS here. Do not share that SMS with anyone else."
+    )
+
+
+@dp.message(StateFilter(None), F.text, ~F.text.startswith("/"))
+async def receive_payment_sms(message: Message):
+    uid = message.from_user.id
+    tx_id = extract_transaction_id(message.text)
+    if not tx_id:
+        await message.answer("I couldn't find one transaction number. Paste the whole Telebirr SMS, "
+                             "or type only the transaction number.")
+        return
+    if not await check_rate_limit_quota(None, f"claim:{uid}", max_attempts=5, window_seconds=600):
+        await message.answer("Too many attempts. Please wait 10 minutes.")
+        return
+
+    result = None
+    async with AsyncSessionLocal() as db:
+        async with db.begin():
+            await lock_transaction(db, tx_id)
+            used = (await db.execute(
+                text("SELECT 1 FROM tickets WHERE transaction_id = :t"), {"t": tx_id}
+            )).first()
+            if used:
+                await message.answer("That transaction number has already been used.")
+                return
+            order = (await db.execute(
+                text("""SELECT purgatory_id FROM bids_purgatory
+                        WHERE user_id = :u AND status = 'pending_match'
+                        ORDER BY created_at DESC LIMIT 1"""),
+                {"u": uid},
+            )).mappings().first()
+            if not order:
+                await message.answer("You have no order waiting for payment. Choose an auction first.",
+                                     reply_markup=main_menu_keyboard())
+                return
+            await db.execute(
+                text("UPDATE bids_purgatory SET claimed_tx_id = :t WHERE purgatory_id = :p"),
+                {"t": tx_id, "p": order["purgatory_id"]},
+            )
+            result = await reconcile_sms_with_purgatory(db, tx_id)
+
+    if result:
+        await notify_payment(result)
+    else:
+        await message.answer(
+            f"Received {tx_id}. Verifying: I'll message you when our phone confirms it.\n"
+            "If nothing arrives, check the number and amount, paste again, or use Submit Complaint."
+        )

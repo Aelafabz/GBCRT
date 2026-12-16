@@ -39,7 +39,8 @@ data class ForwarderSettings(
     val isLockEnabled: Boolean = false,
     val autoLockOnBackground: Boolean = true,
     val passwordHash: String = "",
-    val passwordSalt: String = ""
+    val passwordSalt: String = "",
+    val urlSyncKey: String = ""
 )
 
 class PreferencesManager(private val context: Context) {
@@ -70,6 +71,8 @@ class PreferencesManager(private val context: Context) {
         val KEY_PRIVATE_CHANNEL_BOT_TOKEN = stringPreferencesKey("private_channel_bot_token")
         val KEY_PRIVATE_CHANNEL_ID = stringPreferencesKey("private_channel_id")
         val KEY_PRIVATE_FEED_URL = stringPreferencesKey("private_feed_url")
+        val KEY_URL_SYNC_KEY = stringPreferencesKey("url_sync_key")
+        val KEY_URL_ISSUED_AT = stringPreferencesKey("url_issued_at")
 
         val KEY_LOCK_ENABLED = booleanPreferencesKey("lock_enabled")
         val KEY_AUTO_LOCK_BG = booleanPreferencesKey("auto_lock_on_background")
@@ -91,7 +94,7 @@ class PreferencesManager(private val context: Context) {
             datePattern = prefs[KEY_REGEX_DATE] ?: defaultRules.datePattern
         )
 
-        val storedKey = prefs[KEY_ENCRYPTION_KEY] ?: "telebirr-secret-encryption-key-2026!"
+        val storedKey = prefs[KEY_ENCRYPTION_KEY] ?: ""
 
         ForwarderSettings(
             webhookUrl = prefs[KEY_WEBHOOK_URL] ?: DEFAULT_WEBHOOK_URL,
@@ -114,7 +117,8 @@ class PreferencesManager(private val context: Context) {
             isLockEnabled = prefs[KEY_LOCK_ENABLED] ?: false,
             autoLockOnBackground = prefs[KEY_AUTO_LOCK_BG] ?: true,
             passwordHash = prefs[KEY_PASSWORD_HASH] ?: "",
-            passwordSalt = prefs[KEY_PASSWORD_SALT] ?: ""
+            passwordSalt = prefs[KEY_PASSWORD_SALT] ?: "",
+            urlSyncKey = prefs[KEY_URL_SYNC_KEY] ?: ""
         )
     }
 
@@ -143,9 +147,23 @@ class PreferencesManager(private val context: Context) {
             prefs[KEY_PRIVATE_CHANNEL_BOT_TOKEN] = settings.privateChannelBotToken.trim()
             prefs[KEY_PRIVATE_CHANNEL_ID] = settings.privateChannelId.trim()
             prefs[KEY_PRIVATE_FEED_URL] = settings.privateFeedUrl.trim()
+            prefs[KEY_URL_SYNC_KEY] = settings.urlSyncKey.trim()
             prefs[KEY_LOCK_ENABLED] = settings.isLockEnabled
             prefs[KEY_AUTO_LOCK_BG] = settings.autoLockOnBackground
         }
+    }
+
+    /** Saves a synced URL unless it is older than one already accepted (replay). */
+    suspend fun acceptUrl(url: String, issuedAt: String): Boolean {
+        var accepted = false
+        context.dataStore.edit { prefs ->
+            if (issuedAt >= (prefs[KEY_URL_ISSUED_AT] ?: "")) {
+                prefs[KEY_WEBHOOK_URL] = url.trim()
+                prefs[KEY_URL_ISSUED_AT] = issuedAt
+                accepted = true
+            }
+        }
+        return accepted
     }
 
     suspend fun updateWebhookUrl(newUrl: String) {

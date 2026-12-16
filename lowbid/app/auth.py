@@ -46,6 +46,10 @@ def verify_telegram_webapp_data(init_data: str) -> dict:
     if not hmac.compare_digest(calculated_hash, received_hash):
         raise HTTPException(status_code=403, detail="Invalid Telegram WebApp signature")
 
+    auth_date = parsed_data.get("auth_date", "")
+    if not auth_date.isdigit() or time.time() - int(auth_date) > 86400:
+        raise HTTPException(status_code=401, detail="Session expired. Reopen from Telegram.")
+
     user_data = json.loads(parsed_data.get("user", "{}"))
     if not user_data.get("id"):
         raise HTTPException(status_code=400, detail="User ID missing in initData payload")

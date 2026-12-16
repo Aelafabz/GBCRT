@@ -98,7 +98,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 activeEngineId = EngineRegistry.ENGINE_TELEBIRR_STANDARD,
                 customRegexRules = CustomRegexRules(),
                 isEncryptionEnabled = true,
-                encryptionKey = "telebirr-secret-encryption-key-2026!",
+                encryptionKey = "",
                 isEnabled = true,
                 retentionDays = 7
             )

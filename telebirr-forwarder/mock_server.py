@@ -34,7 +34,7 @@ BOLD = "\033[1m"
 RESET = "\033[0m"
 
 RESPONSE_CODE = 200
-ENCRYPTION_KEY_RAW = "telebirr-secret-encryption-key-2026!"
+ENCRYPTION_KEY_RAW = ""
 DERIVED_KEY = None
 
 def derive_key(key_str: str) -> bytes:
@@ -157,7 +157,7 @@ def main():
     parser = argparse.ArgumentParser(description="Telebirr Webhook Test Server with AES-256-GCM")
     parser.add_argument("--port", type=int, default=8080, help="Port to listen on (default: 8080)")
     parser.add_argument("--status", type=int, default=200, help="HTTP response code to return (default: 200)")
-    parser.add_argument("--key", type=str, default="telebirr-secret-encryption-key-2026!", help="AES-256 secret key matching app")
+    parser.add_argument("--key", type=str, required=True, help="AES-256 secret key matching app")
     args = parser.parse_args()
 
     RESPONSE_CODE = args.status

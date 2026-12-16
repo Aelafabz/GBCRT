@@ -76,6 +76,7 @@ fun SettingsScreen(
     var privateChannelId by remember(settings.privateChannelId) { mutableStateOf(settings.privateChannelId) }
     var privateFeedUrl by remember(settings.privateFeedUrl) { mutableStateOf(settings.privateFeedUrl) }
 
+    var urlSyncKey by remember(settings.urlSyncKey) { mutableStateOf(settings.urlSyncKey) }
     var isLockEnabled by remember(settings.isLockEnabled) { mutableStateOf(settings.isLockEnabled) }
     var autoLockOnBackground by remember(settings.autoLockOnBackground) { mutableStateOf(settings.autoLockOnBackground) }
     var newPasswordInput by remember { mutableStateOf("") }
@@ -136,6 +137,7 @@ fun SettingsScreen(
                                     privateChannelBotToken = privateChannelBotToken.trim(),
                                     privateChannelId = privateChannelId.trim(),
                                     privateFeedUrl = privateFeedUrl.trim(),
+                                    urlSyncKey = urlSyncKey.trim(),
                                     isLockEnabled = isLockEnabled,
                                     autoLockOnBackground = autoLockOnBackground,
                                     passwordHash = settings.passwordHash,
@@ -462,6 +464,13 @@ fun SettingsScreen(
                 }
             }
 
+            ManualDecryptCard(
+                urlKey = urlSyncKey,
+                onUrlKeyChange = { urlSyncKey = it; checkChanges() },
+                payloadKey = encryptionKey,
+                onUseUrl = { webhookUrl = it; checkChanges() }
+            )
+
             // 4. FORWARDING SERVER DESTINATION
             Card(
                 shape = RoundedCornerShape(12.dp),
@@ -659,7 +668,8 @@ fun SettingsScreen(
                                 isAutoUrlSyncEnabled = isAutoUrlSyncEnabled,
                                 privateChannelBotToken = privateChannelBotToken.trim(),
                                 privateChannelId = privateChannelId.trim(),
-                                privateFeedUrl = privateFeedUrl.trim()
+                                privateFeedUrl = privateFeedUrl.trim(),
+                                urlSyncKey = urlSyncKey.trim()
                             )
                             viewModel.saveSettings(testSyncSettings)
                             hasChanges = false

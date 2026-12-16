@@ -154,14 +154,16 @@ object QueueDispatcher {
         }
 
         val plainPayload = WebhookPayload.createPlain(message, parsed)
-        val finalPayload = if (settings.isEncryptionEnabled && settings.encryptionKey.isNotBlank()) {
+        val finalPayload = if (settings.isEncryptionEnabled) {
+            if (settings.encryptionKey.isBlank()) {
+                return SendResult.ClientError(0, "No encryption key set")
+            }
             try {
-                val plainJson = gson.toJson(plainPayload)
-                val envelope = CryptoManager.encrypt(plainJson, settings.encryptionKey)
+                val envelope = CryptoManager.encrypt(gson.toJson(plainPayload), settings.encryptionKey)
                 WebhookPayload.createEncrypted(message, envelope)
             } catch (e: Exception) {
-                Log.e(TAG, "Encryption error, sending plaintext fallback", e)
-                plainPayload
+                Log.e(TAG, "Encryption failed; message not sent", e)
+                return SendResult.ClientError(0, "Encryption failed")
             }
         } else {
             plainPayload

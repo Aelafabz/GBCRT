@@ -118,6 +118,11 @@ async def process_expired_auctions():
 
                 # 2. PURGATORY -> HELL TRANSITION:
                 # Any transactions still in Purgatory for this item are sent to Hell!
+                await db.execute(
+                    text("DELETE FROM bids_purgatory WHERE item_id = :item_id "
+                         "AND status = 'pending_match' AND claimed_tx_id IS NULL"),
+                    {"item_id": item_id}
+                )
                 from datetime import datetime, timezone, timedelta
                 deadline_30d = datetime.now(timezone.utc) + timedelta(days=30)
                 hell_cast = await db.execute(

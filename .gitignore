@@ -19,3 +19,9 @@ telebirr-forwarder/build/
 *.iml
 .idea/
 
+# Legacy files
+*.orig
+*.orig2
+
+# Compressed files
+*.zip
