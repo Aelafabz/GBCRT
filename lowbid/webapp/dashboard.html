@@ -460,7 +460,7 @@
           <div style="max-width: 520px;">
             <h4 style="font-size: 15px; margin-bottom: 6px;">Simulate Phone SMS Forwarding</h4>
             <p style="font-size: 12px; color: var(--text-muted); margin-bottom: 10px;">
-              Simulate an incoming Telebirr SMS to test FCFS matching and Purgatory promotion.
+              Simulate an incoming Telebirr SMS to test transaction-number &amp; exact-amount matching and Purgatory promotion.
             </p>
             <label class="field-label">Transaction ID</label>
             <input type="text" id="sim-tx" value="CC49O55U1N">
@@ -492,7 +492,11 @@
           <input type="text" id="post-title" placeholder="e.g. PlayStation 5 Slim Edition" oninput="updatePostPreview()">
 
           <label class="field-label" for="post-price">Ticket Price (ETB) *</label>
-          <input type="number" id="post-price" step="0.01" min="1" value="50.00" oninput="updatePostPreview()">
+          <select id="post-price" onchange="updatePostPreview()">
+            <option value="25.00">25.00 ETB</option>
+            <option value="50.00" selected>50.00 ETB</option>
+            <option value="100.00">100.00 ETB</option>
+          </select>
 
           <label class="field-label">Auction Duration</label>
           <div class="preset-row">

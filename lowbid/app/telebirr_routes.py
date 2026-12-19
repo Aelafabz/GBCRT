@@ -1,12 +1,12 @@
 import logging
 import uuid
 from datetime import datetime, timezone
-from decimal import Decimal
-from typing import Dict, Optional
+from decimal import Decimal, InvalidOperation
+from typing import Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field, condecimal
+from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,7 +20,6 @@ from app.validation import (
     validate_bid_amount,
     validate_complaint_notes,
     validate_ethiopian_phone,
-    validate_full_name,
     validate_tx_id,
 )
 from app.telebirr_service import (
@@ -29,20 +28,18 @@ from app.telebirr_service import (
     decrypt_envelope,
     get_channel_info,
     set_channel_config,
-    reconcile_sms_with_purgatory,
-    promote_purgatory_to_heaven,
-    match_masked_or_full_phone,
-    names_match_loosely
 )
-
-from app.payments import extract_transaction_id, is_incoming_payment, notify_payment
+from app.payments import (
+    extract_transaction_id,
+    is_incoming_payment,
+    notify_payment,
+    promote_purgatory_to_heaven,
+    reconcile_sms_with_purgatory,
+)
 
 logger = logging.getLogger("telebirr_routes")
 
 router = APIRouter(prefix="/api/telebirr", tags=["telebirr"])
-
-# In-memory idempotency cache for instant-verified bids (key -> response dict)
-_IDEMPOTENCY_CACHE: Dict[str, dict] = {}
 
 
 # -------------------------------------------------------------
@@ -69,16 +66,6 @@ class TelebirrWebhookPayload(BaseModel):
     parsed_transaction: Optional[dict] = None
     raw_body: Optional[str] = None
     device_metadata: Optional[dict] = None
-
-
-class BidSubmitRequest(BaseModel):
-    item_id: UUID
-    bid_amount: condecimal(gt=Decimal("0.00"), max_digits=10, decimal_places=2)
-    telebirr_phone: str = Field(..., min_length=9, max_length=20)
-    telebirr_name: Optional[str] = Field(default=None, max_length=100)
-    claimed_tx_id: Optional[str] = Field(default=None, max_length=40)
-    idempotency_key: Optional[str] = Field(default=None, max_length=100)
-    save_to_profile: bool = False
 
 
 class CustomerComplaintRequest(BaseModel):
@@ -167,7 +154,12 @@ async def receive_telebirr_sms_webhook(
     if amount_val is None:
         return {"status": "ignored", "reason": "No financial transaction amount parsed."}
 
-    amount = Decimal(str(amount_val))
+    try:
+        amount = Decimal(str(amount_val))
+    except (InvalidOperation, ValueError, TypeError):
+        return {"status": "ignored", "reason": "Invalid transaction amount."}
+    if not amount.is_finite() or amount <= 0:
+        return {"status": "ignored", "reason": "Non-positive transaction amount."}
     tx_id = extract_transaction_id(raw_body)
     payer_phone = parsed.get("sender_phone") or parsed.get("payer_phone")
     payer_name = parsed.get("payer_or_sender") or parsed.get("payer_name")
@@ -214,14 +206,8 @@ async def receive_telebirr_sms_webhook(
             }
         )
 
-        # Run comparison engine immediately (FCFS order by created_at ASC)
-        promotion = await reconcile_sms_with_purgatory(
-            db=db,
-            sms_transaction_id=tx_id,
-            sms_amount=amount,
-            payer_phone=payer_phone,
-            payer_name=payer_name
-        )
+        # Match immediately by transaction number and exact amount
+        promotion = await reconcile_sms_with_purgatory(db=db, sms_transaction_id=tx_id)
 
     await notify_payment(promotion)
 
@@ -235,22 +221,16 @@ async def receive_telebirr_sms_webhook(
 
 
 # -------------------------------------------------------------
-# 2. Bidder Submits Bid (with Validation, Idempotency & FCFS Verification)
+# 2. Legacy Mini-App Bid Submit Endpoint (Disabled)
 # -------------------------------------------------------------
 
 @router.post("/bids/submit")
-async def submit_bid_to_purgatory(
-    payload: BidSubmitRequest,
-    user: dict = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
-):
-    """
-    Submits a bid into the auction system.
-    - Enforces input validation and idempotency_key deduplication (prevents duplicate clicks).
-    - Allows temporary Name/Phone override without overwriting registered profile unless requested.
-    - Multiple distinct bids on the same item are verified on a First-Come-First-Serve basis.
-    """
-    raise HTTPException(status_code=410, detail="Bidding now happens in the bot chat. Open the auction from the channel.")
+async def submit_bid_to_purgatory():
+    """Disabled: bidding now takes place in the Telegram bot chat."""
+    raise HTTPException(
+        status_code=410,
+        detail="Bidding now happens in the bot chat. Open the auction from the channel.",
+    )
 
 
 # -------------------------------------------------------------
@@ -703,11 +683,7 @@ async def manual_match_purgatory_bid(
             actor="admin_dashboard",
         )
         await db.execute(
-            text("""
-                UPDATE bids_purgatory
-                SET status = 'matched', manual_eval_status = 'approved'
-                WHERE purgatory_id = :p_id
-            """),
+            text("UPDATE bids_purgatory SET manual_eval_status = 'approved' WHERE purgatory_id = :p_id"),
             {"p_id": str(purgatory_id)}
         )
         await db.execute(
@@ -831,11 +807,7 @@ async def mobile_resolve_complaint(
                         actor="mobile_app",
                     )
                     await db.execute(
-                        text("""
-                            UPDATE bids_purgatory
-                            SET status = 'matched', manual_eval_status = 'approved'
-                            WHERE purgatory_id = :pid
-                        """),
+                        text("UPDATE bids_purgatory SET manual_eval_status = 'approved' WHERE purgatory_id = :pid"),
                         {"pid": str(purgatory_id)}
                     )
             elif hell_id:
@@ -963,13 +935,7 @@ async def simulate_incoming_sms(
             }
         )
 
-        promotion = await reconcile_sms_with_purgatory(
-            db=db,
-            sms_transaction_id=tx_id,
-            sms_amount=amount,
-            payer_phone=payer_phone,
-            payer_name=payer_name,
-        )
+        promotion = await reconcile_sms_with_purgatory(db=db, sms_transaction_id=tx_id)
 
     await notify_payment(promotion)
 

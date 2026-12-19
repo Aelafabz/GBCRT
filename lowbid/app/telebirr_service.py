@@ -4,14 +4,10 @@ import json
 import os
 import socket
 import logging
-import uuid
 from datetime import datetime, timezone
-from decimal import Decimal
 from typing import Optional
 
 import httpx
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import (
     TELEBIRR_ENCRYPTION_KEY,
@@ -21,8 +17,7 @@ from app.config import (
     get_public_base_url,
     set_runtime_public_urls,
 )
-from app.bot import bot
-from app.activity_service import log_activity, log_activity_standalone
+from app.activity_service import log_activity_standalone
 
 try:
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -32,14 +27,12 @@ except ImportError:
 
 logger = logging.getLogger("telebirr_service")
 
-DEFAULT_ENCRYPTION_KEY = TELEBIRR_ENCRYPTION_KEY
-
 # In-memory channel status
 CHANNEL_STATE = {
     "active_channel": "local_network",  # 'local_network', 'emulator', 'production'
     "custom_production_url": "",
     "encryption_enabled": True,
-    "encryption_key": DEFAULT_ENCRYPTION_KEY,
+    "encryption_key": TELEBIRR_ENCRYPTION_KEY,
     "private_url_channel_id": PRIVATE_URL_CHANNEL_ID,
     "last_url_broadcast": None,
     "last_broadcast_url": None,
@@ -244,62 +237,3 @@ def decrypt_envelope(envelope: dict, key_str: str) -> dict:
     aesgcm = AESGCM(key)
     decrypted_bytes = aesgcm.decrypt(iv, ciphertext, None)
     return json.loads(decrypted_bytes.decode("utf-8"))
-
-
-def normalize_phone(phone: Optional[str]) -> str:
-    if not phone:
-        return ""
-    # Strip spaces, dashes, plus signs
-    digits = "".join(ch for ch in phone if ch.isdigit())
-    # Return last 9 digits (e.g. 911223344 matches 0911223344 and 251911223344)
-    return digits[-9:] if len(digits) >= 9 else digits
-
-
-def _strip_ethio_prefix(phone: str) -> str:
-    """Strips formatting and 251/0 trunk prefix while preserving '*' mask chars."""
-    cleaned = "".join(ch for ch in phone if ch.isdigit() or ch == "*")
-    if cleaned.startswith("251") and len(cleaned) >= 10:
-        cleaned = cleaned[3:]
-    elif cleaned.startswith("0") and len(cleaned) >= 10:
-        cleaned = cleaned[1:]
-    return cleaned
-
-
-def match_masked_or_full_phone(sms_phone: Optional[str], bid_phone: Optional[str]) -> bool:
-    """
-    Matches bidder's full phone (e.g. '0911229999') against either a full SMS phone
-    or a Telebirr-masked phone (e.g. '2519****9999').
-    """
-    if not sms_phone or not bid_phone:
-        return False
-    norm_bid = normalize_phone(bid_phone)
-    if len(norm_bid) < 7:
-        return False
-
-    cleaned_sms = _strip_ethio_prefix(sms_phone)
-    if "*" not in cleaned_sms:
-        norm_sms = normalize_phone(sms_phone)
-        return bool(norm_sms) and norm_sms == norm_bid
-
-    first_star = cleaned_sms.index("*")
-    last_star = cleaned_sms.rindex("*")
-    prefix = cleaned_sms[:first_star]
-    suffix = cleaned_sms[last_star + 1:]
-
-    if len(suffix) < 3:
-        return False
-    if prefix and not norm_bid.startswith(prefix):
-        return False
-    return norm_bid.endswith(suffix)
-
-
-def names_match_loosely(name_a: Optional[str], name_b: Optional[str]) -> bool:
-    """Checks if two Telebirr account names share at least one meaningful name token."""
-    if not name_a or not name_b:
-        return False
-    tokens_a = {t.lower() for t in name_a.split() if len(t) >= 2}
-    tokens_b = {t.lower() for t in name_b.split() if len(t) >= 2}
-    return bool(tokens_a & tokens_b)
-
-
-from app.payments import promote_purgatory_to_heaven, reconcile_sms_with_purgatory  # noqa: E402,F401

@@ -245,33 +245,16 @@
     </div>
 
     <div class="card" id="bid-form-card">
-      <div style="display: flex; justify-content: space-between; align-items: center;">
-        <h3 style="margin-bottom: 0;">2. Submit Your Bid</h3>
-        <button type="button" class="btn-ghost" onclick="fillFromProfile()" style="width: auto; margin: 0; padding: 5px 10px; font-size: 11px;">
-          Use Saved Profile
-        </button>
-      </div>
-      <p class="hint" style="margin-bottom: 4px;">
-        Autofilled from your profile. You may temporarily change these fields for this bid without altering your saved account.
+      <h3>2. Place Your Bid in Bot Chat</h3>
+      <p class="hint" style="font-size: 13px; color: var(--text); margin-top: 6px;">
+        Bidding and Telebirr payment verification now happen directly in the Telegram bot chat.
       </p>
-
-      <label for="bidder-phone">Telebirr Phone Number:</label>
-      <input type="text" id="bidder-phone" placeholder="e.g. 0911223344" maxlength="20">
-
-      <label for="bidder-name">Full Name (As in Telebirr):</label>
-      <input type="text" id="bidder-name" placeholder="e.g. Abebe Kebede" maxlength="100">
-
-      <label for="bid-amount">Your Lowest Unique Bid Amount (ETB):</label>
-      <input type="number" id="bid-amount" step="0.01" min="0.01" placeholder="e.g. 14.27">
-
-      <label for="claimed-tx-id">Telebirr Transaction Reference (Optional, for faster match):</label>
-      <input type="text" id="claimed-tx-id" placeholder="e.g. CC49O55U1N" maxlength="40">
-
-      <button type="button" id="submit-btn" onclick="submitBid()">
-        Submit Bid
+      <p class="hint" style="margin-top: 6px;">
+        Tap <strong>Active Auctions</strong> in the bot chat (or open the auction link from the channel), choose your bid amount, send the exact ticket fee via Telebirr, and paste the full Telebirr SMS into the bot chat.
+      </p>
+      <button type="button" id="submit-btn" onclick="if (tg) { tg.close(); }">
+        Return to Bot Chat
       </button>
-
-      <div id="bid-banner" class="status-banner"></div>
     </div>
   </div>
 
@@ -338,15 +321,6 @@
 
     let userProfile = { telebirr_name: "", telebirr_phone: "", is_registered: false };
     let myBids = [];
-    let isSubmittingBid = false;
-    let currentIdempotencyKey = generateIdempotencyKey();
-
-    function generateIdempotencyKey() {
-      if (window.crypto && typeof window.crypto.randomUUID === "function") {
-        return window.crypto.randomUUID();
-      }
-      return "idem-" + Date.now() + "-" + Math.random().toString(36).slice(2, 10);
-    }
 
     function getHeaders(withJson = false) {
       const h = { "X-Telegram-Init-Data": tg ? tg.initData : "" };
@@ -403,25 +377,12 @@
       }
     }
 
-    function fillFromProfile() {
-      document.getElementById("bidder-name").value = userProfile.telebirr_name || "";
-      document.getElementById("bidder-phone").value = userProfile.telebirr_phone || "";
-    }
-
     async function loadProfile() {
       try {
         const res = await fetch("/api/user/profile", { headers: getHeaders() });
         if (!res.ok) return;
         userProfile = await res.json();
         renderProfileBar();
-        if (userProfile.is_registered) {
-          if (!document.getElementById("bidder-phone").value) {
-            document.getElementById("bidder-phone").value = userProfile.telebirr_phone;
-          }
-          if (!document.getElementById("bidder-name").value) {
-            document.getElementById("bidder-name").value = userProfile.telebirr_name;
-          }
-        }
         updateComplaintRegistrationGate();
       } catch (e) {
         console.error("Profile load error:", e);
@@ -482,9 +443,8 @@
         if (res.ok) {
           userProfile = data;
           renderProfileBar();
-          fillFromProfile();
           updateComplaintRegistrationGate();
-          showBanner("profile-toast", "success", "Profile saved! Bidding fields have been autofilled.");
+          showBanner("profile-toast", "success", "Profile saved!");
           setTimeout(() => toggleProfileEditor(false), 900);
         } else {
           showBanner("profile-toast", "error", escapeHtml(data.detail || "Could not save profile."));
@@ -529,94 +489,6 @@
         }
       } catch (e) {
         console.error("Load item error:", e);
-      }
-    }
-
-    function resetBidForm() {
-      document.getElementById("bid-amount").value = "";
-      document.getElementById("claimed-tx-id").value = "";
-      fillFromProfile();
-      currentIdempotencyKey = generateIdempotencyKey();
-    }
-
-    async function submitBid() {
-      if (isSubmittingBid) return;
-      if (!itemId) {
-        showBanner("bid-banner", "error", "No auction item selected.");
-        return;
-      }
-
-      const phone = document.getElementById("bidder-phone").value.trim();
-      const name = document.getElementById("bidder-name").value.trim();
-      const amountRaw = document.getElementById("bid-amount").value.trim();
-      const amount = parseFloat(amountRaw);
-      const claimedTx = document.getElementById("claimed-tx-id").value.trim();
-
-      if (!validatePhone(phone)) {
-        showBanner("bid-banner", "error", "Please enter a valid Ethiopian Telebirr phone number (e.g. 0911223344).");
-        return;
-      }
-      if (!name || name.length < 2) {
-        showBanner("bid-banner", "error", "Please enter your full name.");
-        return;
-      }
-      if (!amount || isNaN(amount) || amount <= 0) {
-        showBanner("bid-banner", "error", "Please enter a valid positive bid amount.");
-        return;
-      }
-      if (claimedTx && !/^[A-Za-z0-9_-]{4,40}$/.test(claimedTx)) {
-        showBanner("bid-banner", "error", "Transaction ID must be 4-40 alphanumeric characters.");
-        return;
-      }
-
-      isSubmittingBid = true;
-      const submitBtn = document.getElementById("submit-btn");
-      submitBtn.disabled = true;
-      submitBtn.innerText = "Submitting Bid...";
-      hideBanner("bid-banner");
-
-      try {
-        const res = await fetch("/api/telebirr/bids/submit", {
-          method: "POST",
-          headers: getHeaders(true),
-          body: JSON.stringify({
-            item_id: itemId,
-            bid_amount: amount.toFixed(2),
-            telebirr_phone: phone,
-            telebirr_name: name,
-            claimed_tx_id: claimedTx || null,
-            idempotency_key: currentIdempotencyKey,
-            save_to_profile: false
-          })
-        });
-
-        const data = await res.json();
-        if (res.ok) {
-          if (data.status === "confirmed") {
-            showBanner(
-              "bid-banner",
-              "success",
-              `<strong>Confirmed!</strong> Your bid of <b>${amount.toFixed(2)} ETB</b> is verified and active (Ref: <code>${escapeHtml(data.transaction_id || '')}</code>).`
-            );
-          } else {
-            showBanner(
-              "bid-banner",
-              "pending",
-              `<strong>Submitted — Pending Payment Verification.</strong> Your bid of <b>${amount.toFixed(2)} ETB</b> is queued and will be verified on a first-come, first-served basis once Telebirr payment arrives.`
-            );
-          }
-          // Reset the bidding page form so repeated clicks cannot replicate the bid
-          resetBidForm();
-          loadMyBids();
-        } else {
-          showBanner("bid-banner", "error", escapeHtml(data.detail || "Bid submission failed."));
-        }
-      } catch (e) {
-        showBanner("bid-banner", "error", "Network error: " + escapeHtml(e.message));
-      } finally {
-        isSubmittingBid = false;
-        submitBtn.disabled = false;
-        submitBtn.innerText = "Submit Bid";
       }
     }
 

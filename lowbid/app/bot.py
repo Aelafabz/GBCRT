@@ -15,14 +15,12 @@ from aiogram.types import (
     KeyboardButton,
     Message,
     ReplyKeyboardMarkup,
-    WebAppInfo,
 )
 from sqlalchemy import text
 
 from app.activity_service import log_activity
-from app.config import BOT_TOKEN, get_webapp_url
+from app.config import BOT_TOKEN, MERCHANT_ACCOUNTS, MERCHANT_ACCOUNT_HOLDER
 from app.database import AsyncSessionLocal
-from app.config import MERCHANT_ACCOUNTS, MERCHANT_ACCOUNT_HOLDER
 from app.validation import (
     is_user_registered,
     sanitize_text,
@@ -145,7 +143,7 @@ async def show_or_edit_profile(message: Message, state: FSMContext):
             "**Your Registered Profile**\n\n"
             f"Full Name: `{user_row['telebirr_name']}`\n"
             f"Phone Number: `{user_row['telebirr_phone']}`\n\n"
-            "These details are autofilled on bidding forms (you can also temporarily adjust them per bid).",
+            "These details are saved for your account and payment complaints.",
             reply_markup=kb,
             parse_mode="Markdown",
         )
@@ -228,7 +226,7 @@ async def process_profile_phone(message: Message, state: FSMContext):
         "Your account profile has been saved!\n\n"
         f"Full Name: `{clean_name}`\n"
         f"Phone Number: `{clean_phone}`\n\n"
-        "Your details will now autofill on the bidding page.",
+        "Your details are saved for your account and payment complaints.",
         reply_markup=main_menu_keyboard(),
         parse_mode="Markdown",
     )
@@ -259,8 +257,7 @@ async def list_active_auctions(message: Message, state: FSMContext):
         return
 
     buttons = []
-    lines = ["**Active Auctions**\nSelect an item below to open the bidding page:\n"]
-    base_url = get_webapp_url()
+    lines = ["**Active Auctions**\nSelect an item below to place a bid in chat:\n"]
     for item in items:
         iid = str(item["item_id"])
         price = float(item["ticket_price_etb"])

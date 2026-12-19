@@ -32,7 +32,6 @@ fun ComplaintsScreen(
 
     var filterMode by remember { mutableStateOf("open") } // "open", "resolved", "all"
     var resolvingItem by remember { mutableStateOf<ComplaintItem?>(null) }
-    var resolveAction by remember { mutableStateOf("approve") }
 
     val visibleComplaints = remember(state.complaints, filterMode) {
         when (filterMode) {
@@ -174,13 +173,8 @@ fun ComplaintsScreen(
                     items(visibleComplaints, key = { it.complaintId }) { item ->
                         ComplaintCard(
                             item = item,
-                            onApprove = {
-                                resolvingItem = item
-                                resolveAction = "approve"
-                            },
                             onReject = {
                                 resolvingItem = item
-                                resolveAction = "reject"
                             }
                         )
                     }
@@ -192,13 +186,12 @@ fun ComplaintsScreen(
     resolvingItem?.let { item ->
         ResolveComplaintDialog(
             item = item,
-            action = resolveAction,
             onDismiss = { resolvingItem = null },
-            onConfirm = { txId, notes ->
+            onConfirm = { notes ->
                 viewModel.resolveComplaint(
                     complaintId = item.complaintId,
-                    action = resolveAction,
-                    transactionId = txId,
+                    action = "reject",
+                    transactionId = null,
                     resolutionNotes = notes
                 )
                 resolvingItem = null
@@ -210,7 +203,6 @@ fun ComplaintsScreen(
 @Composable
 private fun ComplaintCard(
     item: ComplaintItem,
-    onApprove: () -> Unit,
     onReject: () -> Unit
 ) {
     val isOpen = item.status == "open"
@@ -296,29 +288,25 @@ private fun ComplaintCard(
 
             if (isOpen) {
                 Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    "Note: approving disputes requires the Admin Dashboard.",
+                    color = TextSecondary,
+                    fontSize = 11.sp
+                )
+                Spacer(modifier = Modifier.height(6.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedButton(
                         onClick = onReject,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(8.dp),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = StatusFailed)
                     ) {
                         Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("Reject", fontSize = 12.sp)
-                    }
-                    Button(
-                        onClick = onApprove,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(8.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = StatusSent)
-                    ) {
-                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp), tint = Color.Black)
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Approve", fontSize = 12.sp, color = Color.Black, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -329,12 +317,9 @@ private fun ComplaintCard(
 @Composable
 private fun ResolveComplaintDialog(
     item: ComplaintItem,
-    action: String,
     onDismiss: () -> Unit,
-    onConfirm: (txId: String?, notes: String?) -> Unit
+    onConfirm: (notes: String?) -> Unit
 ) {
-    val isApprove = action == "approve"
-    var txId by remember { mutableStateOf(item.claimedTxId ?: "") }
     var notes by remember { mutableStateOf("") }
 
     AlertDialog(
@@ -342,7 +327,7 @@ private fun ResolveComplaintDialog(
         containerColor = CardBackground,
         title = {
             Text(
-                text = if (isApprove) "Approve & Resolve Complaint" else "Reject Complaint",
+                text = "Reject Complaint",
                 color = Color.White,
                 fontWeight = FontWeight.Bold
             )
@@ -355,35 +340,23 @@ private fun ResolveComplaintDialog(
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold
                 )
-                if (isApprove) {
-                    OutlinedTextField(
-                        value = txId,
-                        onValueChange = { txId = it },
-                        label = { Text("Telebirr Transaction ID") },
-                        placeholder = { Text("e.g. CC49O55U1N") },
-                        singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = TextPrimary, unfocusedTextColor = TextPrimary)
-                    )
-                }
                 OutlinedTextField(
                     value = notes,
                     onValueChange = { notes = it },
                     label = { Text("Resolution Notes (Optional)") },
-                    placeholder = { Text(if (isApprove) "Verified on phone SMS" else "No matching payment found") },
+                    placeholder = { Text("No matching payment found") },
                     colors = OutlinedTextFieldDefaults.colors(focusedTextColor = TextPrimary, unfocusedTextColor = TextPrimary)
                 )
             }
         },
         confirmButton = {
             Button(
-                onClick = { onConfirm(txId, notes) },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isApprove) StatusSent else StatusFailed
-                )
+                onClick = { onConfirm(notes) },
+                colors = ButtonDefaults.buttonColors(containerColor = StatusFailed)
             ) {
                 Text(
-                    text = if (isApprove) "Confirm Approval" else "Confirm Reject",
-                    color = if (isApprove) Color.Black else Color.White,
+                    text = "Confirm Reject",
+                    color = Color.White,
                     fontWeight = FontWeight.Bold
                 )
             }

@@ -1,23 +1,17 @@
 import asyncio
 import logging
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Depends
+from fastapi import FastAPI
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.database import engine, get_db
-from app.auth import require_mobile_or_webhook_auth
+from app.database import engine
 from app.config import UPLOAD_DIR, get_public_base_url, PRIVATE_URL_CHANNEL_ID
 from app.activity_service import record_server_startup, record_server_shutdown
 from app.telebirr_service import broadcast_url_to_private_channel
 from app.api import router as auction_router
-from app.telebirr_routes import (
-    router as telebirr_router,
-    TelebirrWebhookPayload,
-    receive_telebirr_sms_webhook
-)
+from app.telebirr_routes import router as telebirr_router
 from app.bot import bot, dp
 from app.worker import start_worker, scheduler
 
@@ -419,16 +413,6 @@ async def root():
 @app.get("/dashboard")
 async def get_dashboard():
     return FileResponse("webapp/dashboard.html")
-
-
-@app.post("/api/telebirr-webhook", include_in_schema=False)
-async def telebirr_webhook_legacy_alias(
-    payload: TelebirrWebhookPayload,
-    _auth: str = Depends(require_mobile_or_webhook_auth),
-    db: AsyncSession = Depends(get_db)
-):
-    """Compatibility alias for legacy /api/telebirr-webhook URL path."""
-    return await receive_telebirr_sms_webhook(payload=payload, _auth=_auth, db=db)
 
 
 @app.get("/health")

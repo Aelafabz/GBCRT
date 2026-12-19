@@ -22,6 +22,8 @@ os.environ["ADMIN_DASHBOARD_PASSWORD"] = "test-admin-password-2026"
 os.environ["ADMIN_API_TOKEN"] = "test-admin-bearer-token"
 os.environ["TELEBIRR_API_KEY"] = "test-mobile-webhook-key"
 os.environ["ADMIN_SESSION_SECRET"] = "test-session-secret-hmac-key"
+os.environ["TELEBIRR_ENCRYPTION_KEY"] = "test-telebirr-encryption-key-2026-x"
+os.environ["URL_SYNC_KEY"] = "test-url-sync-encryption-key-2026-y"
 
 import app.database
 import app.auth
@@ -35,7 +37,8 @@ app.database.AsyncSessionLocal = async_sessionmaker(
 app.activity_service.AsyncSessionLocal = app.database.AsyncSessionLocal
 
 from main import app as fastapi_app, init_db_schema
-from app.telebirr_service import DEFAULT_ENCRYPTION_KEY, decrypt_envelope, encrypt_envelope
+from app.config import TELEBIRR_ENCRYPTION_KEY, URL_SYNC_KEY
+from app.telebirr_service import decrypt_envelope, encrypt_envelope
 from app.validation import (
     validate_bid_amount,
     validate_complaint_notes,
@@ -93,8 +96,8 @@ def test_url_broadcast_encryption_roundtrip():
         "public_base_url": "https://demo-tunnel.trycloudflare.com",
         "webhook_url": "https://demo-tunnel.trycloudflare.com/api/telebirr/webhook",
     }
-    env = encrypt_envelope(payload, DEFAULT_ENCRYPTION_KEY)
-    dec = decrypt_envelope(env, DEFAULT_ENCRYPTION_KEY)
+    env = encrypt_envelope(payload, URL_SYNC_KEY)
+    dec = decrypt_envelope(env, URL_SYNC_KEY)
     assert dec["webhook_url"] == payload["webhook_url"]
 
 
@@ -123,7 +126,6 @@ async def _run_end_to_end():
             ("GET", "/api/admin/auctions"),
             ("GET", "/api/admin/activity"),
             ("POST", "/api/telebirr/webhook"),
-            ("POST", "/api/telebirr-webhook"),
             ("GET", "/api/telebirr/mobile/complaints"),
         ]:
             unauth = await client.request(method, path, json={})
@@ -169,7 +171,15 @@ async def _run_end_to_end():
         assert prof_get.status_code == 200
         assert prof_get.json()["telebirr_name"] == "Abebe Kebede"
 
-        # 3. Admin posts an auction item (f.1) using Bearer token
+        # 3a. Non-preset ticket price must be rejected (only 25, 50, 100 ETB allowed)
+        bad_item = await client.post(
+            "/api/admin/items",
+            headers=admin_hdr,
+            json={"title": "Bad Price Item", "ticket_price_etb": 30.00, "duration_hours": 12},
+        )
+        assert bad_item.status_code == 400
+
+        # 3b. Admin posts an auction item using Bearer token
         item_resp = await client.post(
             "/api/admin/items",
             headers=admin_hdr,
@@ -184,62 +194,31 @@ async def _run_end_to_end():
         assert item_resp.status_code == 200
         item_id = item_resp.json()["item_id"]
 
-        # 4. Double-submit / idempotency protection (p.3) & temporary profile override (p.1)
-        idem_key = f"idem-{uuid.uuid4().hex}"
-        bid1_payload = {
-            "item_id": item_id,
-            "bid_amount": "11.10",
-            "telebirr_phone": "0922334455",  # Temporary override phone
-            "telebirr_name": "Abebe Temp",
-            "idempotency_key": idem_key,
-            "save_to_profile": False,
-        }
-        r1 = await client.post("/api/telebirr/bids/submit", headers=hdr1, json=bid1_payload)
-        assert r1.status_code == 200
-        p1_id = r1.json()["purgatory_id"]
+        # 4. Legacy mini-app submit endpoint is disabled (410 Gone)
+        legacy_submit = await client.post("/api/telebirr/bids/submit", headers=hdr1, json={})
+        assert legacy_submit.status_code == 410
 
-        # Re-click submit with same idempotency_key -> does NOT create a duplicate bid
-        r1_dup = await client.post("/api/telebirr/bids/submit", headers=hdr1, json=bid1_payload)
-        assert r1_dup.status_code == 200
-        assert r1_dup.json()["purgatory_id"] == p1_id
-        assert r1_dup.json().get("duplicate_prevented") is True
-
-        # Verify saved profile was NOT overwritten by temporary override
-        prof_after = await client.get("/api/user/profile", headers=hdr1)
-        assert prof_after.json()["telebirr_phone"] == "0911223344"
-        assert prof_after.json()["telebirr_name"] == "Abebe Kebede"
-
-        # 5. Multiple bids on same item -> FCFS verification (p.3)
-        r2 = await client.post(
-            "/api/telebirr/bids/submit",
-            headers=hdr1,
-            json={
-                "item_id": item_id,
-                "bid_amount": "12.20",
-                "telebirr_phone": "0922334455",
-                "telebirr_name": "Abebe Temp",
-                "idempotency_key": f"idem-{uuid.uuid4().hex}",
-            },
-        )
-        assert r2.status_code == 200
-        p2_id = r2.json()["purgatory_id"]
-        assert p2_id != p1_id
-
-        # Also submit a 3rd bid to later test complaint resolution
-        r3 = await client.post(
-            "/api/telebirr/bids/submit",
-            headers=hdr1,
-            json={
-                "item_id": item_id,
-                "bid_amount": "13.30",
-                "telebirr_phone": "0911223344",
-                "telebirr_name": "Abebe Kebede",
-                "claimed_tx_id": "TXMANUAL99",
-                "idempotency_key": f"idem-{uuid.uuid4().hex}",
-            },
-        )
-        assert r3.status_code == 200
-        p3_id = r3.json()["purgatory_id"]
+        # Seed pending orders matching the chat bot order flow (claimed transaction ID + exact amount)
+        p1_id, p2_id, p3_id = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
+        async with app.database.AsyncSessionLocal() as db:
+            async with db.begin():
+                for pid, amt, tx_claim in [
+                    (p1_id, 11.10, "TXMATCH001"),
+                    (p2_id, 12.20, "TXMATCH002"),
+                    (p3_id, 13.30, "TXMANUAL99"),
+                ]:
+                    await db.execute(
+                        text("""
+                            INSERT INTO bids_purgatory (
+                                purgatory_id, item_id, user_id, telebirr_phone, telebirr_name,
+                                claimed_tx_id, claimed_amount, bid_amount, status
+                            ) VALUES (
+                                :pid, :item_id, :uid, '0911223344', 'Abebe Kebede',
+                                :tx, 50.00, :bid_amt, 'pending_match'
+                            )
+                        """),
+                        {"pid": pid, "item_id": item_id, "uid": user1_id, "tx": tx_claim, "bid_amt": amt},
+                    )
 
         # Unencrypted webhook payload MUST be rejected when encryption is enabled
         plain_rejected = await client.post(
@@ -253,20 +232,57 @@ async def _run_end_to_end():
         )
         assert plain_rejected.status_code == 400
 
-        # First encrypted payment SMS arrives from 0922334455 -> MUST verify Bid 1 (11.10 ETB) first!
+        # Outgoing SMS must be ignored (not an incoming payment)
+        outgoing_env = encrypt_envelope(
+            {
+                "queue_id": "q-out",
+                "parsed_transaction": {"amount": 50.00, "transaction_type": "SENT"},
+                "raw_body": "You have transferred ETB 50.00. Transaction number is TXOUT0001.",
+            },
+            TELEBIRR_ENCRYPTION_KEY,
+        )
+        out_resp = await client.post(
+            "/api/telebirr/webhook",
+            headers=mobile_hdr,
+            json={"queue_id": "q-out", "is_encrypted": True, "encrypted_envelope": outgoing_env},
+        )
+        assert out_resp.status_code == 200
+        assert out_resp.json()["status"] == "ignored"
+
+        # Matching by phone alone with wrong/unclaimed tx_id MUST NOT reconcile
+        unmatched_env = encrypt_envelope(
+            {
+                "queue_id": "q-nomatch",
+                "parsed_transaction": {
+                    "amount": 50.00,
+                    "sender_phone": "0911223344",
+                    "payer_or_sender": "ABEBE KEBEDE",
+                    "transaction_type": "RECEIVED",
+                },
+                "raw_body": "You have received ETB 50.00 from 0911223344. Transaction number is TXWRONG999.",
+            },
+            TELEBIRR_ENCRYPTION_KEY,
+        )
+        nomatch_resp = await client.post(
+            "/api/telebirr/webhook",
+            headers=mobile_hdr,
+            json={"queue_id": "q-nomatch", "is_encrypted": True, "encrypted_envelope": unmatched_env},
+        )
+        assert nomatch_resp.status_code == 200
+        assert nomatch_resp.json()["reconciled"] is False
+
+        # First encrypted payment SMS matches Bid 1 strictly by transaction ID + exact amount
         env1 = encrypt_envelope(
             {
                 "queue_id": "q1",
                 "parsed_transaction": {
-                    "transaction_id": "FCFS0001",
+                    "transaction_id": "TXMATCH001",
                     "amount": 50.00,
-                    "sender_phone": "2519****4455",
-                    "payer_or_sender": "ABEBE TEMP",
                     "transaction_type": "RECEIVED",
                 },
-                "raw_body": "Received ETB 50.00 from 2519****4455. Txn FCFS0001",
+                "raw_body": "You have received ETB 50.00. Transaction number is TXMATCH001.",
             },
-            DEFAULT_ENCRYPTION_KEY,
+            TELEBIRR_ENCRYPTION_KEY,
         )
         sms1 = await client.post(
             "/api/telebirr/webhook",
@@ -278,20 +294,18 @@ async def _run_end_to_end():
         assert sms1.json()["promotion_details"]["purgatory_id"] == p1_id
         assert sms1.json()["promotion_details"]["bid_amount"] == 11.10
 
-        # Second encrypted payment SMS arrives from 0922334455 -> MUST verify Bid 2 (12.20 ETB) second!
+        # Second encrypted payment SMS matches Bid 2 strictly by transaction ID + exact amount
         env2 = encrypt_envelope(
             {
                 "queue_id": "q2",
                 "parsed_transaction": {
-                    "transaction_id": "FCFS0002",
+                    "transaction_id": "TXMATCH002",
                     "amount": 50.00,
-                    "sender_phone": "2519****4455",
-                    "payer_or_sender": "ABEBE TEMP",
                     "transaction_type": "RECEIVED",
                 },
-                "raw_body": "Received ETB 50.00 from 2519****4455. Txn FCFS0002",
+                "raw_body": "You have received ETB 50.00. Transaction number is TXMATCH002.",
             },
-            DEFAULT_ENCRYPTION_KEY,
+            TELEBIRR_ENCRYPTION_KEY,
         )
         sms2 = await client.post(
             "/api/telebirr/webhook",
@@ -311,7 +325,7 @@ async def _run_end_to_end():
             assert forbidden not in my_bids_text
         assert len(my_bids_resp.json()["bids"]) == 3
 
-        # 7. Registered user submits complaint on Bid 3 -> Mobile app fetches & approves it (p.2, f.1)
+        # 7. Registered user submits complaint on Bid 3; phone key cannot approve (403), admin can approve (200)
         comp_resp = await client.post(
             "/api/user/complaints",
             headers=hdr1,
@@ -329,17 +343,28 @@ async def _run_end_to_end():
         assert mob_list.json()["open_count"] >= 1
         assert any(c["complaint_id"] == complaint_id for c in mob_list.json()["complaints"])
 
-        mob_resolve = await client.post(
+        mob_approve_forbidden = await client.post(
             f"/api/telebirr/mobile/complaints/{complaint_id}/resolve",
             headers=mobile_hdr,
             json={
                 "action": "approve",
                 "transaction_id": "TXMANUAL99",
-                "resolution_notes": "Confirmed manually on Telebirr phone",
+                "resolution_notes": "Phone key must not approve",
             },
         )
-        assert mob_resolve.status_code == 200
-        assert mob_resolve.json()["new_status"] == "resolved_approved"
+        assert mob_approve_forbidden.status_code == 403
+
+        admin_resolve = await client.post(
+            f"/api/telebirr/mobile/complaints/{complaint_id}/resolve",
+            headers=admin_hdr,
+            json={
+                "action": "approve",
+                "transaction_id": "TXMANUAL99",
+                "resolution_notes": "Confirmed manually by admin",
+            },
+        )
+        assert admin_resolve.status_code == 200
+        assert admin_resolve.json()["new_status"] == "resolved_approved"
 
         # 8. Admin View Bids & Auctions page API (f.2)
         auctions_resp = await client.get("/api/admin/auctions")

@@ -4,13 +4,14 @@ import uuid
 import base64
 import json
 from datetime import datetime, timezone, timedelta
-from decimal import Decimal
 
 # Set test environment
 if os.path.exists("test_realms.db"):
     os.remove("test_realms.db")
 os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///test_realms.db"
 os.environ["BOT_TOKEN"] = ""
+os.environ["TELEBIRR_ENCRYPTION_KEY"] = "test-telebirr-encryption-key-2026-x"
+os.environ["URL_SYNC_KEY"] = "test-url-sync-encryption-key-2026-y"
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
@@ -20,13 +21,10 @@ import app.database
 app.database.engine = create_async_engine(os.environ["DATABASE_URL"], echo=False)
 app.database.AsyncSessionLocal = async_sessionmaker(app.database.engine, expire_on_commit=False, class_=AsyncSession)
 
+from app.config import TELEBIRR_ENCRYPTION_KEY
 from app.database import AsyncSessionLocal
-from app.telebirr_service import (
-    reconcile_sms_with_purgatory,
-    derive_aes_key,
-    decrypt_envelope,
-    DEFAULT_ENCRYPTION_KEY
-)
+from app.payments import reconcile_sms_with_purgatory
+from app.telebirr_service import derive_aes_key, decrypt_envelope
 from app.worker import process_expired_auctions, purge_expired_hell_records
 
 
@@ -227,8 +225,8 @@ async def run_tests():
             },
             "raw_body": f"Dear Customer, you have received ETB 50.00 from 0911223344 (ABEBE KEBEDE)... Transaction number is {claimed_tx}."
         }
-        envelope = encrypt_payload_aes(sms_dict, DEFAULT_ENCRYPTION_KEY)
-        decrypted = decrypt_envelope(envelope, DEFAULT_ENCRYPTION_KEY)
+        envelope = encrypt_payload_aes(sms_dict, TELEBIRR_ENCRYPTION_KEY)
+        decrypted = decrypt_envelope(envelope, TELEBIRR_ENCRYPTION_KEY)
         assert decrypted["parsed_transaction"]["transaction_id"] == claimed_tx
         print("✓ Phone SMS forwarder payload encrypted and decrypted with AES-256-GCM successfully")
 
@@ -249,12 +247,10 @@ async def run_tests():
         )
         await db.commit()
 
-        # Run comparison / reconciliation
+        # Run comparison / reconciliation (matches strictly by tx_id and exact amount)
         match_result = await reconcile_sms_with_purgatory(
             db=db,
             sms_transaction_id=claimed_tx,
-            sms_amount=Decimal("50.00"),
-            payer_phone="0911223344"
         )
         await db.commit()
 

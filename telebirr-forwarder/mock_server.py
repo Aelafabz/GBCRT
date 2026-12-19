@@ -168,7 +168,7 @@ def main():
     print(f"{BOLD}{GREEN}================================================================{RESET}")
     print(f"{BOLD}{GREEN}  Telebirr Mock Server (AES-256-GCM Decryption Enabled)         {RESET}")
     print(f"{BOLD}{GREEN}================================================================{RESET}")
-    print(f"Listening on:    {BOLD}http://0.0.0.0:{args.port}/api/telebirr-webhook{RESET}")
+    print(f"Listening on:    {BOLD}http://0.0.0.0:{args.port}/api/telebirr/webhook{RESET}")
     print(f"Decryption Key:  {MAGENTA}{ENCRYPTION_KEY_RAW}{RESET}")
     print(f"Configured Code: {BOLD}{RESPONSE_CODE}{RESET}")
     print("Press Ctrl+C to stop server.\n")

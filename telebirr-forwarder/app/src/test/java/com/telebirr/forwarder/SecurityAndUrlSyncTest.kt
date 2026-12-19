@@ -35,8 +35,8 @@ class SecurityAndUrlSyncTest {
 
     @Test
     fun parseBroadcastTextDecryptsPrivateChannelUrl() {
-        val key = "telebirr-secret-encryption-key-2026!"
-        val jsonPayload = """{"event":"server_url_update","public_base_url":"https://new-host.trycloudflare.com","webhook_url":"https://new-host.trycloudflare.com/api/telebirr/webhook"}"""
+        val key = "unit-test-url-sync-key-at-least-24-chars"
+        val jsonPayload = """{"event":"server_url_update","public_base_url":"https://new-host.trycloudflare.com","webhook_url":"https://new-host.trycloudflare.com/api/telebirr/webhook","timestamp":"2026-12-19T00:00:00Z"}"""
         val envelope = CryptoManager.encrypt(jsonPayload, key)
         val messageText = "#GIBI_URL_SYNC\n" + Gson().toJson(envelope)
 
@@ -46,5 +46,6 @@ class SecurityAndUrlSyncTest {
         assertTrue(result is UrlSyncResult.Updated)
         val updated = result as UrlSyncResult.Updated
         assertEquals("https://new-host.trycloudflare.com/api/telebirr/webhook", updated.newWebhookUrl)
+        assertEquals("2026-12-19T00:00:00Z", updated.issuedAt)
     }
 }

@@ -1,11 +1,7 @@
 package com.telebirr.forwarder.service
 
 import android.util.Log
-import com.google.gson.Gson
-import com.google.gson.JsonObject
 import com.google.gson.JsonParser
-import com.telebirr.forwarder.data.crypto.CryptoManager
-import com.telebirr.forwarder.data.crypto.EncryptedEnvelope
 import com.telebirr.forwarder.data.local.ForwarderSettings
 import com.telebirr.forwarder.data.local.PreferencesManager
 import kotlinx.coroutines.Dispatchers
@@ -24,7 +20,6 @@ sealed class UrlSyncResult {
 class PrivateChannelSyncService {
 
     private val tag = "PrivateChannelSync"
-    private val gson = Gson()
     private val client = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)

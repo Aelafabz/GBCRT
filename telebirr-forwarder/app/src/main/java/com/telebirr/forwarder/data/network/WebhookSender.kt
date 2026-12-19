@@ -46,9 +46,7 @@ class WebhookSender {
                 val portPart = if (uri.port != -1) ":${uri.port}" else ""
                 "${uri.scheme}://${uri.host}$portPart"
             } catch (_: Exception) {
-                trimmed
-                    .removeSuffix("/api/telebirr/webhook")
-                    .removeSuffix("/api/telebirr-webhook")
+                trimmed.removeSuffix("/api/telebirr/webhook")
             }
         }
 

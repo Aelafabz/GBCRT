@@ -34,6 +34,7 @@ from app.config import (
     get_public_base_url,
 )
 from app.activity_service import SERVER_START_TIME, CURRENT_SESSION_ID, log_activity
+from app.payments import TICKET_PRICES
 from app.validation import (
     check_rate_limit,
     check_rate_limit_quota,
@@ -753,7 +754,7 @@ async def admin_create_and_publish_item(
     else:
         deadline = datetime.now(timezone.utc) + timedelta(hours=float(payload.duration_hours or 24.0))
 
-    if payload.ticket_price_etb not in (25, 50, 100):
+    if payload.ticket_price_etb not in TICKET_PRICES:
         raise HTTPException(status_code=400, detail="Ticket price must be 25, 50 or 100 ETB.")
     item_id = str(uuid.uuid4())
     ticket_price = float(payload.ticket_price_etb)

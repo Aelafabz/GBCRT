@@ -104,8 +104,7 @@ async def promote_purgatory_to_heaven(db, purgatory_row, sms_transaction_id, sms
     }
 
 
-async def reconcile_sms_with_purgatory(db, sms_transaction_id, sms_amount=None,
-                                       payer_phone=None, payer_name=None) -> Optional[dict]:
+async def reconcile_sms_with_purgatory(db, sms_transaction_id: str) -> Optional[dict]:
     """Matches by transaction number and exact amount only. Phone and name are never used.
     The SMS values always come from our own phone's record, not from the caller."""
     tx_id = sms_transaction_id.strip().upper()
