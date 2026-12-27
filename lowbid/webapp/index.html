@@ -221,9 +221,26 @@
 
   <!-- VIEW 1: PLACE BID -->
   <div id="view-bid">
-    <div class="card">
+    <div class="card" id="auction-picker-card" style="display: none;">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+        <h3 style="margin-bottom: 0;">Active Auctions</h3>
+        <button type="button" class="btn-ghost" onclick="loadActiveItems()" style="width: auto; margin: 0; padding: 6px 12px; font-size: 12px;">
+          Refresh
+        </button>
+      </div>
+      <div id="active-items-list">
+        <p style="font-size: 13px; color: var(--text-muted);">Loading active auctions...</p>
+      </div>
+    </div>
+
+    <div class="card" id="selected-item-card" style="display: none;">
       <img id="item-image" class="item-image" alt="Auction item image">
-      <h2 id="item-title">Loading Auction...</h2>
+      <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px;">
+        <h2 id="item-title">Loading Auction...</h2>
+        <button type="button" class="btn-ghost" onclick="showAuctionPicker()" style="width: auto; margin: 0; padding: 5px 10px; font-size: 11px; white-space: nowrap;">
+          Switch
+        </button>
+      </div>
       <p id="item-desc" style="font-size: 13px; color: var(--text-muted); margin-top: 4px;"></p>
       <p id="item-deadline" style="font-size: 12px; color: var(--text-muted); margin-top: 6px;"></p>
       <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 10px;">
@@ -232,29 +249,38 @@
       </div>
     </div>
 
-    <div class="card">
+    <div class="card" id="payment-instructions-card" style="display: none;">
       <h3>1. Pay Ticket Fee via Telebirr</h3>
       <div class="account-box">
         <div>Send exactly <strong id="price-label" style="color: #4ade80;">50.00 ETB</strong> via Telebirr to:</div>
         <div id="account-holder" style="color: var(--text-muted); margin-top: 4px;">Account: LUB Auctions Ethiopia</div>
-        <div id="account-number" class="account-number">0911223344</div>
+        <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 4px;">
+          <div id="account-number" class="account-number" style="margin-top: 0;">0911223344</div>
+          <button type="button" class="btn-ghost" onclick="copyMerchantAccount()" style="width: auto; margin: 0; padding: 6px 10px; font-size: 11px;">
+            Copy
+          </button>
+        </div>
       </div>
       <p class="hint">
-        You can submit multiple distinct bids on this item. Payment verification is processed on a first-come, first-served basis.
+        One ticket = one bid. Keep your Telebirr SMS or Transaction Number to submit below.
       </p>
     </div>
 
-    <div class="card" id="bid-form-card">
-      <h3>2. Place Your Bid in Bot Chat</h3>
-      <p class="hint" style="font-size: 13px; color: var(--text); margin-top: 6px;">
-        Bidding and Telebirr payment verification now happen directly in the Telegram bot chat.
-      </p>
-      <p class="hint" style="margin-top: 6px;">
-        Tap <strong>Active Auctions</strong> in the bot chat (or open the auction link from the channel), choose your bid amount, send the exact ticket fee via Telebirr, and paste the full Telebirr SMS into the bot chat.
-      </p>
-      <button type="button" id="submit-btn" onclick="if (tg) { tg.close(); }">
-        Return to Bot Chat
+    <div class="card" id="bid-form-card" style="display: none;">
+      <h3>2. Enter Bid &amp; Telebirr Transaction Number</h3>
+
+      <label for="bid-amount">Your Bid Amount (ETB):</label>
+      <input type="number" id="bid-amount" step="0.01" min="0.01" placeholder="e.g. 14.27">
+
+      <label for="bid-payment-input">Telebirr SMS or Transaction Number (Required):</label>
+      <textarea id="bid-payment-input" rows="3" maxlength="2000" placeholder="Paste the full Telebirr SMS here, or enter the Transaction Number (e.g. CC49O55U1N)" oninput="updateTxPreview()"></textarea>
+      <div id="tx-preview" class="hint">Transaction number is required to verify your ticket payment.</div>
+
+      <button type="button" id="submit-bid-btn" onclick="submitWebAppBid()">
+        Submit Bid &amp; Verify Payment
       </button>
+
+      <div id="bid-banner" class="status-banner"></div>
     </div>
   </div>
 
@@ -317,10 +343,12 @@
     if (tg) { tg.expand(); }
 
     const params = new URLSearchParams(window.location.search);
-    const itemId = params.get("item_id");
+    let itemId = params.get("item_id");
+    const initialView = params.get("view");
 
     let userProfile = { telebirr_name: "", telebirr_phone: "", is_registered: false };
     let myBids = [];
+    let pollTimer = null;
 
     function getHeaders(withJson = false) {
       const h = { "X-Telegram-Init-Data": tg ? tg.initData : "" };
@@ -456,12 +484,196 @@
       }
     }
 
-    async function loadItem() {
+    async function loadActiveItems() {
+      const container = document.getElementById("active-items-list");
+      try {
+        const res = await fetch("/api/items", { headers: getHeaders() });
+        if (!res.ok) {
+          container.innerHTML = '<p style="font-size: 13px; color: var(--danger);">Could not load active auctions.</p>';
+          return;
+        }
+        const data = await res.json();
+        const items = data.items || [];
+        if (!items.length) {
+          container.innerHTML = '<p style="font-size: 13px; color: var(--text-muted);">No active auctions right now. Check back soon!</p>';
+          return;
+        }
+        container.innerHTML = items.map(it => `
+          <div class="bid-row">
+            <div class="bid-row-top">
+              <strong style="font-size: 14px;">${escapeHtml(it.title)}</strong>
+              <span class="badge badge-confirmed">${Number(it.ticket_price_etb).toFixed(2)} ETB</span>
+            </div>
+            ${it.description ? `<div class="hint" style="margin-top: 4px;">${escapeHtml(it.description)}</div>` : ""}
+            <div class="hint">Closes: ${new Date(it.deadline).toLocaleString()}</div>
+            <button type="button" style="margin-top: 8px; padding: 9px;" onclick="selectAuction('${escapeHtml(it.item_id)}')">
+              Select &amp; Bid
+            </button>
+          </div>
+        `).join("");
+      } catch (e) {
+        container.innerHTML = '<p style="font-size: 13px; color: var(--danger);">Network error loading auctions.</p>';
+      }
+    }
+
+    function showAuctionPicker() {
+      document.getElementById("auction-picker-card").style.display = "block";
+      document.getElementById("selected-item-card").style.display = "none";
+      document.getElementById("payment-instructions-card").style.display = "none";
+      document.getElementById("bid-form-card").style.display = "none";
+      loadActiveItems();
+    }
+
+    function selectAuction(selectedId) {
+      itemId = selectedId;
+      const url = new URL(window.location.href);
+      url.searchParams.set("item_id", selectedId);
+      window.history.replaceState({}, "", url.toString());
+      hideBanner("bid-banner");
+      loadItem();
+    }
+
+    function extractTxClientSide(input) {
+      const cleaned = (input || "").trim();
+      if (/^[A-Za-z0-9]{8,20}$/.test(cleaned)) {
+        if (/[0-9]/.test(cleaned) && /[A-Za-z]/.test(cleaned)) {
+          return cleaned.toUpperCase();
+        }
+      }
+      const re = /(?:transaction\s*(?:number|id|no\.?)|የግብይት\s*ቁጥር(?:ዎ)?|\/receipt\/)\s*(?:is\b|:|፡)?\s*([A-Z0-9]{8,20})\b/gi;
+      const matches = new Set();
+      let m;
+      while ((m = re.exec(cleaned)) !== null) {
+        const candidate = m[1].toUpperCase();
+        if (/[0-9]/.test(candidate) && /[A-Za-z]/.test(candidate)) {
+          matches.add(candidate);
+        }
+      }
+      return matches.size === 1 ? Array.from(matches)[0] : null;
+    }
+
+    function updateTxPreview() {
+      const raw = document.getElementById("bid-payment-input").value;
+      const preview = document.getElementById("tx-preview");
+      const tx = extractTxClientSide(raw);
+      if (!raw.trim()) {
+        preview.style.color = "var(--text-muted)";
+        preview.innerText = "Transaction number is required to verify your ticket payment.";
+      } else if (tx) {
+        preview.style.color = "var(--confirmed)";
+        preview.innerText = "Detected Transaction Number: " + tx;
+      } else {
+        preview.style.color = "var(--pending)";
+        preview.innerText = "No valid transaction number detected yet — paste the full Telebirr SMS or transaction ID.";
+      }
+    }
+
+    function copyMerchantAccount() {
+      const acct = document.getElementById("account-number").innerText.trim();
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(acct);
+      }
+      showBanner("bid-banner", "success", "Copied Telebirr number: <strong>" + escapeHtml(acct) + "</strong>");
+    }
+
+    async function submitWebAppBid() {
       if (!itemId) {
-        document.getElementById("item-title").innerText = "No Auction Selected";
-        document.getElementById("item-desc").innerText = "Open an auction from the Telegram channel or bot menu.";
+        showBanner("bid-banner", "error", "Please select an active auction first.");
         return;
       }
+      const bidRaw = document.getElementById("bid-amount").value.trim();
+      const paymentInput = document.getElementById("bid-payment-input").value.trim();
+      const bidVal = Number(bidRaw);
+
+      if (!bidRaw || isNaN(bidVal) || bidVal <= 0) {
+        showBanner("bid-banner", "error", "Please enter a valid positive bid amount (e.g. 14.27).");
+        return;
+      }
+      if (!paymentInput || !extractTxClientSide(paymentInput)) {
+        showBanner("bid-banner", "error", "A valid Telebirr transaction number is required (paste the full Telebirr SMS or transaction ID).");
+        return;
+      }
+
+      const btn = document.getElementById("submit-bid-btn");
+      btn.disabled = true;
+      btn.innerText = "Verifying Payment...";
+      hideBanner("bid-banner");
+      if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+
+      try {
+        const res = await fetch("/api/telebirr/bids/submit", {
+          method: "POST",
+          headers: getHeaders(true),
+          body: JSON.stringify({
+            item_id: itemId,
+            bid_amount: bidVal,
+            payment_input: paymentInput
+          })
+        });
+        const data = await res.json();
+        if (res.ok) {
+          if (data.verification_status === "confirmed") {
+            showBanner("bid-banner", "success", escapeHtml(data.message));
+            document.getElementById("bid-amount").value = "";
+            document.getElementById("bid-payment-input").value = "";
+            updateTxPreview();
+            loadMyBids();
+          } else {
+            showBanner("bid-banner", "pending", escapeHtml(data.message));
+            document.getElementById("bid-amount").value = "";
+            document.getElementById("bid-payment-input").value = "";
+            updateTxPreview();
+            loadMyBids();
+            startStatusPolling(data.purgatory_id);
+          }
+        } else {
+          showBanner("bid-banner", "error", escapeHtml(data.detail || "Could not submit bid."));
+        }
+      } catch (e) {
+        showBanner("bid-banner", "error", "Network error: " + escapeHtml(e.message));
+      } finally {
+        btn.disabled = false;
+        btn.innerText = "Submit Bid & Verify Payment";
+      }
+    }
+
+    function startStatusPolling(purgatoryId) {
+      if (!purgatoryId) return;
+      let attempts = 0;
+      pollTimer = setInterval(async () => {
+        attempts += 1;
+        if (attempts > 30) {
+          clearInterval(pollTimer);
+          pollTimer = null;
+          return;
+        }
+        try {
+          const res = await fetch(`/api/telebirr/purgatory/status/${purgatoryId}`, { headers: getHeaders() });
+          if (!res.ok) return;
+          const st = await res.json();
+          if (st.verification_status === "confirmed") {
+            clearInterval(pollTimer);
+            pollTimer = null;
+            showBanner("bid-banner", "success", `Payment verified (${escapeHtml(st.claimed_tx_id)})! Your bid of ${Number(st.bid_amount).toFixed(2)} ETB is confirmed.`);
+            loadMyBids();
+          }
+        } catch (_e) {
+        }
+      }, 4000);
+    }
+
+    async function loadItem() {
+      if (!itemId) {
+        showAuctionPicker();
+        return;
+      }
+      document.getElementById("auction-picker-card").style.display = "none";
+      document.getElementById("selected-item-card").style.display = "block";
+      document.getElementById("payment-instructions-card").style.display = "block";
+      document.getElementById("bid-form-card").style.display = "block";
       try {
         const res = await fetch(`/api/items/${itemId}`, { headers: getHeaders() });
         if (res.ok) {
@@ -486,6 +698,7 @@
           }
         } else {
           document.getElementById("item-title").innerText = "Auction Not Found";
+          showAuctionPicker();
         }
       } catch (e) {
         console.error("Load item error:", e);
@@ -644,6 +857,11 @@
     loadProfile();
     loadItem();
     loadMyBids();
+    if (initialView === "mybids" || initialView === "complaint") {
+      switchView(initialView);
+    } else if (initialView === "profile") {
+      toggleProfileEditor(true);
+    }
   </script>
 </body>
 </html>

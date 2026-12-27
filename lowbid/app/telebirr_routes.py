@@ -15,6 +15,7 @@ from app.auth import get_current_user, require_admin, require_mobile_or_webhook_
 from app.bot import bot
 from app.activity_service import log_activity
 from app.validation import (
+    check_rate_limit_quota,
     is_user_registered,
     sanitize_text,
     validate_bid_amount,
@@ -32,6 +33,7 @@ from app.telebirr_service import (
 from app.payments import (
     extract_transaction_id,
     is_incoming_payment,
+    lock_transaction,
     notify_payment,
     promote_purgatory_to_heaven,
     reconcile_sms_with_purgatory,
@@ -66,6 +68,12 @@ class TelebirrWebhookPayload(BaseModel):
     parsed_transaction: Optional[dict] = None
     raw_body: Optional[str] = None
     device_metadata: Optional[dict] = None
+
+
+class WebAppBidSubmitRequest(BaseModel):
+    item_id: UUID
+    bid_amount: float = Field(..., gt=0)
+    payment_input: str = Field(..., min_length=4, max_length=2000)
 
 
 class CustomerComplaintRequest(BaseModel):
@@ -221,16 +229,152 @@ async def receive_telebirr_sms_webhook(
 
 
 # -------------------------------------------------------------
-# 2. Legacy Mini-App Bid Submit Endpoint (Disabled)
+# 2. Telegram WebApp Bid & Transaction Number Submission
 # -------------------------------------------------------------
 
 @router.post("/bids/submit")
-async def submit_bid_to_purgatory():
-    """Disabled: bidding now takes place in the Telegram bot chat."""
-    raise HTTPException(
-        status_code=410,
-        detail="Bidding now happens in the bot chat. Open the auction from the channel.",
-    )
+async def submit_bid_to_purgatory(
+    payload: WebAppBidSubmitRequest,
+    user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Submits a bid from the Telegram WebApp using the same modus operandi:
+    bid amount + required Telebirr transaction number (or full SMS).
+    """
+    uid = int(user["id"])
+    username = sanitize_text(user.get("username") or f"user_{uid}", max_len=100)
+
+    try:
+        amount = validate_bid_amount(str(payload.bid_amount))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    tx_id = extract_transaction_id(payload.payment_input)
+    if not tx_id:
+        raise HTTPException(
+            status_code=400,
+            detail="Transaction number is required. Paste the whole Telebirr SMS or enter one valid transaction number.",
+        )
+
+    if not await check_rate_limit_quota(None, f"claim:{uid}", max_attempts=5, window_seconds=600):
+        raise HTTPException(status_code=429, detail="Too many attempts. Please wait 10 minutes.")
+
+    item_id_str = str(payload.item_id)
+    purgatory_id = str(uuid.uuid4())
+    reconcile_result = None
+
+    async with db.begin():
+        item = (await db.execute(
+            text("""
+                SELECT title, ticket_price_etb
+                FROM items
+                WHERE item_id = :i AND status = 'active' AND deadline > CURRENT_TIMESTAMP
+            """),
+            {"i": item_id_str},
+        )).mappings().first()
+        if not item:
+            raise HTTPException(status_code=400, detail="This auction is closed or unavailable.")
+
+        await db.execute(
+            text("""
+                INSERT INTO users (user_id, username)
+                VALUES (:u, :n)
+                ON CONFLICT (user_id) DO UPDATE SET username = EXCLUDED.username
+            """),
+            {"u": uid, "n": username},
+        )
+        user_row = (await db.execute(
+            text("SELECT telebirr_phone, telebirr_name, is_banned FROM users WHERE user_id = :u"),
+            {"u": uid},
+        )).mappings().first()
+        if user_row and user_row["is_banned"]:
+            raise HTTPException(status_code=403, detail="Your account is restricted from bidding.")
+
+        params = {"u": uid, "i": item_id_str, "a": float(amount)}
+        taken = (await db.execute(
+            text("""
+                SELECT 1 FROM bids WHERE user_id = :u AND item_id = :i AND bid_amount = :a
+                UNION ALL
+                SELECT 1 FROM bids_purgatory WHERE user_id = :u AND item_id = :i AND bid_amount = :a
+                  AND status IN ('pending_match', 'complaint_submitted')
+                  AND claimed_tx_id IS NOT NULL
+            """),
+            params,
+        )).first()
+        if taken:
+            raise HTTPException(status_code=409, detail="You already have that bid on this item. Enter a different amount.")
+
+        await lock_transaction(db, tx_id)
+        used = (await db.execute(
+            text("SELECT 1 FROM tickets WHERE transaction_id = :t"),
+            {"t": tx_id},
+        )).first()
+        if used:
+            raise HTTPException(status_code=409, detail="That transaction number has already been used.")
+
+        pending_same_tx = (await db.execute(
+            text("""
+                SELECT 1 FROM bids_purgatory
+                WHERE UPPER(claimed_tx_id) = :t
+                  AND status IN ('pending_match', 'complaint_submitted')
+            """),
+            {"t": tx_id},
+        )).first()
+        if pending_same_tx:
+            raise HTTPException(status_code=409, detail="That transaction number is already pending verification.")
+
+        # Clean up any prior unpaid draft order for this user
+        await db.execute(
+            text("""
+                DELETE FROM bids_purgatory
+                WHERE user_id = :u AND status = 'pending_match' AND claimed_tx_id IS NULL
+            """),
+            {"u": uid},
+        )
+
+        ticket_price = float(item["ticket_price_etb"])
+        await db.execute(
+            text("""
+                INSERT INTO bids_purgatory (
+                    purgatory_id, item_id, user_id, telebirr_phone,
+                    telebirr_name, claimed_amount, bid_amount, claimed_tx_id, status
+                )
+                VALUES (:p, :i, :u, :phone, :name, :price, :a, :tx, 'pending_match')
+            """),
+            {
+                **params,
+                "p": purgatory_id,
+                "phone": (user_row["telebirr_phone"] if user_row else None) or "",
+                "name": user_row["telebirr_name"] if user_row else None,
+                "price": ticket_price,
+                "tx": tx_id,
+            },
+        )
+
+        reconcile_result = await reconcile_sms_with_purgatory(db, tx_id)
+
+    if reconcile_result:
+        await notify_payment(reconcile_result)
+        return {
+            "status": "confirmed",
+            "verification_status": "confirmed",
+            "purgatory_id": purgatory_id,
+            "transaction_id": tx_id,
+            "bid_amount": float(amount),
+            "title": reconcile_result["title"],
+            "message": f"Payment verified ({tx_id})! Your bid of {float(amount):.2f} ETB is confirmed.",
+        }
+
+    return {
+        "status": "pending_verification",
+        "verification_status": "pending_verification",
+        "purgatory_id": purgatory_id,
+        "transaction_id": tx_id,
+        "bid_amount": float(amount),
+        "title": item["title"],
+        "message": f"Received {tx_id}. Verifying payment — you will be notified as soon as our phone confirms it.",
+    }
 
 
 # -------------------------------------------------------------
