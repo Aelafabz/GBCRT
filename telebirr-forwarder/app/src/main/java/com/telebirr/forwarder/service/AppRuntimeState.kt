@@ -9,7 +9,8 @@ data class HostHealthState(
     val isAlarmActive: Boolean = false,
     val alarmReason: String? = null,
     val lastSyncMessage: String? = null,
-    val lastCheckedAt: Long? = null
+    val lastCheckedAt: Long? = null,
+    val silencedUntilMillis: Long? = null
 )
 
 object AppRuntimeState {
@@ -22,22 +23,29 @@ object AppRuntimeState {
             isAlarmActive = false,
             alarmReason = null,
             lastSyncMessage = syncMsg ?: _hostHealth.value.lastSyncMessage,
-            lastCheckedAt = System.currentTimeMillis()
+            lastCheckedAt = System.currentTimeMillis(),
+            silencedUntilMillis = null
         )
     }
 
-    fun markServerUnreachable(reason: String, alarmTriggered: Boolean) {
+    fun markServerUnreachable(
+        reason: String,
+        alarmTriggered: Boolean,
+        silencedUntilMillis: Long? = _hostHealth.value.silencedUntilMillis
+    ) {
         _hostHealth.value = _hostHealth.value.copy(
             isHostReachable = false,
             isAlarmActive = alarmTriggered || _hostHealth.value.isAlarmActive,
             alarmReason = reason,
-            lastCheckedAt = System.currentTimeMillis()
+            lastCheckedAt = System.currentTimeMillis(),
+            silencedUntilMillis = if (alarmTriggered) null else silencedUntilMillis
         )
     }
 
-    fun silenceAlarm() {
+    fun silenceAlarm(silencedUntilMillis: Long? = null) {
         _hostHealth.value = _hostHealth.value.copy(
-            isAlarmActive = false
+            isAlarmActive = false,
+            silencedUntilMillis = silencedUntilMillis
         )
     }
 

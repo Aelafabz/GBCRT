@@ -59,6 +59,16 @@
             </intent-filter>
         </receiver>
 
+        <!-- Receiver for manual alarm silence action / notification dismissal -->
+        <receiver
+            android:name=".receiver.AlarmActionReceiver"
+            android:enabled="true"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.telebirr.forwarder.ACTION_SILENCE_ALARM" />
+            </intent-filter>
+        </receiver>
+
         <!-- Foreground Service for locked/sleeping background forwarding & bounce-back -->
         <service
             android:name=".service.ForwarderForegroundService"

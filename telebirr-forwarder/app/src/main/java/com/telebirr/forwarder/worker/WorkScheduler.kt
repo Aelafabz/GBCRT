@@ -15,6 +15,7 @@ object WorkScheduler {
 
     private const val IMMEDIATE_WORK_NAME = "telebirr_forward_queue_immediate"
     private const val PERIODIC_WORK_NAME = "telebirr_forward_queue_periodic"
+    private const val ALARM_RECHECK_WORK_NAME = "telebirr_alarm_silence_recheck"
 
     /**
      * Enqueues an immediate job to drain the pending queue.
@@ -40,6 +41,26 @@ object WorkScheduler {
             ExistingWorkPolicy.REPLACE,
             workRequest
         )
+    }
+
+    /**
+     * Schedules a connection-status recheck after the 5-minute manual alarm silence window expires.
+     * Runs without a network constraint so the user is still notified if the device remains offline.
+     */
+    fun scheduleAlarmRecheck(context: Context, delayMs: Long) {
+        val recheckRequest = OneTimeWorkRequestBuilder<MessageForwardWorker>()
+            .setInitialDelay(delayMs + 1_000L, TimeUnit.MILLISECONDS)
+            .build()
+
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            ALARM_RECHECK_WORK_NAME,
+            ExistingWorkPolicy.REPLACE,
+            recheckRequest
+        )
+    }
+
+    fun cancelAlarmRecheck(context: Context) {
+        WorkManager.getInstance(context).cancelUniqueWork(ALARM_RECHECK_WORK_NAME)
     }
 
     /**

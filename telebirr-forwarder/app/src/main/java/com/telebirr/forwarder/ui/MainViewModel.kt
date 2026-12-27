@@ -162,6 +162,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val urlSyncStatus: StateFlow<String?> = _urlSyncStatus.asStateFlow()
 
     init {
+        HostAlarmManager.getSilenceUntilMs(application)?.let { until ->
+            AppRuntimeState.silenceAlarm(silencedUntilMillis = until)
+        }
         viewModelScope.launch {
             val initial = prefs.settingsFlow.first()
             if (initial.isLockEnabled && initial.passwordHash.isNotBlank()) {
@@ -218,7 +221,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun silenceHostAlarm() {
-        HostAlarmManager.silenceAlarm(getApplication())
+        HostAlarmManager.silenceAlarmManually(getApplication())
     }
 
     fun syncUrlFromPrivateChannel(settingsOverride: ForwarderSettings? = null) {
@@ -228,7 +231,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             when (val res = channelSync.syncWebhookUrl(targetSettings, prefs)) {
                 is UrlSyncResult.Updated -> {
                     _urlSyncStatus.value = "Updated URL (${res.source}): ${res.newWebhookUrl}"
-                    HostAlarmManager.silenceAlarm(getApplication())
+                    HostAlarmManager.clearAlarmOnRecovery(getApplication())
                     triggerSync()
                 }
                 is UrlSyncResult.Unchanged -> {
@@ -357,7 +360,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _testState.value = TestConnectionState.Testing
             when (val result = webhookSender.testConnection(settingsToTest)) {
                 is SendResult.Success -> {
-                    HostAlarmManager.silenceAlarm(getApplication())
+                    HostAlarmManager.clearAlarmOnRecovery(getApplication())
                     AppRuntimeState.markServerReachable()
                     _testState.value = TestConnectionState.Success(
                         "Success! Server responded with HTTP ${result.httpCode}"

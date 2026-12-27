@@ -29,30 +29,42 @@ class ForwarderForegroundService : Service() {
     private val tag = "ForwarderFgService"
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var monitorJob: Job? = null
+    private var recheckJob: Job? = null
 
     companion object {
         const val ACTION_START = "com.telebirr.forwarder.ACTION_START"
         const val ACTION_TRIGGER_SYNC = "com.telebirr.forwarder.ACTION_TRIGGER_SYNC"
+        const val ACTION_SCHEDULE_ALARM_RECHECK = "com.telebirr.forwarder.ACTION_SCHEDULE_ALARM_RECHECK"
+        const val ACTION_CANCEL_ALARM_RECHECK = "com.telebirr.forwarder.ACTION_CANCEL_ALARM_RECHECK"
+        const val EXTRA_DELAY_MS = "extra_delay_ms"
         private const val LOOP_INTERVAL_MS = 45_000L
 
         fun startService(context: Context) {
-            val intent = Intent(context, ForwarderForegroundService::class.java).apply {
-                action = ACTION_START
-            }
-            try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    context.startForegroundService(intent)
-                } else {
-                    context.startService(intent)
-                }
-            } catch (e: Exception) {
-                Log.w("ForwarderFgService", "Could not start foreground service: ${e.message}")
-            }
+            sendServiceAction(context, ACTION_START)
         }
 
         fun triggerImmediateSync(context: Context) {
+            sendServiceAction(context, ACTION_TRIGGER_SYNC)
+        }
+
+        fun scheduleAlarmRecheck(context: Context, delayMs: Long) {
+            sendServiceAction(context, ACTION_SCHEDULE_ALARM_RECHECK) {
+                putExtra(EXTRA_DELAY_MS, delayMs)
+            }
+        }
+
+        fun cancelAlarmRecheck(context: Context) {
+            sendServiceAction(context, ACTION_CANCEL_ALARM_RECHECK)
+        }
+
+        private fun sendServiceAction(
+            context: Context,
+            action: String,
+            configure: Intent.() -> Unit = {}
+        ) {
             val intent = Intent(context, ForwarderForegroundService::class.java).apply {
-                action = ACTION_TRIGGER_SYNC
+                this.action = action
+                configure()
             }
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -61,7 +73,7 @@ class ForwarderForegroundService : Service() {
                     context.startService(intent)
                 }
             } catch (e: Exception) {
-                Log.w("ForwarderFgService", "Could not trigger foreground sync: ${e.message}")
+                Log.w("ForwarderFgService", "Could not deliver service action $action: ${e.message}")
             }
         }
     }
@@ -82,16 +94,57 @@ class ForwarderForegroundService : Service() {
         } else {
             startForeground(NotificationHelper.SERVICE_NOTIFICATION_ID, notification)
         }
+
+        // Restore any pending 5-minute manual silence recheck across process restarts
+        val silenceUntil = HostAlarmManager.getSilenceUntilMs(this)
+        if (silenceUntil != null) {
+            AppRuntimeState.silenceAlarm(silencedUntilMillis = silenceUntil)
+            val remaining = (silenceUntil - System.currentTimeMillis()).coerceAtLeast(0L)
+            scheduleRecheckAfterDelay(remaining)
+        }
+
         startMonitorLoop()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_TRIGGER_SYNC) {
-            serviceScope.launch {
-                runCycleWithWakeLock()
+        when (intent?.action) {
+            ACTION_TRIGGER_SYNC -> {
+                serviceScope.launch {
+                    runCycleWithWakeLock()
+                }
+            }
+
+            ACTION_SCHEDULE_ALARM_RECHECK -> {
+                val delayMs = intent.getLongExtra(
+                    EXTRA_DELAY_MS,
+                    HostAlarmManager.MANUAL_SILENCE_DURATION_MS
+                )
+                scheduleRecheckAfterDelay(delayMs)
+            }
+
+            ACTION_CANCEL_ALARM_RECHECK -> {
+                recheckJob?.cancel()
+                recheckJob = null
             }
         }
         return START_STICKY
+    }
+
+    private fun scheduleRecheckAfterDelay(delayMs: Long) {
+        recheckJob?.cancel()
+        recheckJob = serviceScope.launch {
+            val targetTime = HostAlarmManager.getSilenceUntilMs(applicationContext)
+                ?: (System.currentTimeMillis() + delayMs)
+            while (isActive) {
+                val remaining = targetTime - System.currentTimeMillis()
+                if (remaining <= 0L) break
+                delay(remaining + 250L)
+            }
+            if (isActive) {
+                Log.i(tag, "Alarm silence period elapsed. Rechecking host connection status.")
+                runCycleWithWakeLock()
+            }
+        }
     }
 
     private fun startMonitorLoop() {

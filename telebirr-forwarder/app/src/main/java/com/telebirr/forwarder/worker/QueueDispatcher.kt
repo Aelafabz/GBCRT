@@ -52,7 +52,7 @@ object QueueDispatcher {
 
         val pendingMessages = dao.getPendingMessages()
         if (pendingMessages.isEmpty()) {
-            if (checkHealthIfEmpty) {
+            if (checkHealthIfEmpty && !HostAlarmManager.isInSilenceCooldown(context)) {
                 checkServerHealthWithRecovery(context, prefs, settings)
             }
             return@withLock false
@@ -85,7 +85,7 @@ object QueueDispatcher {
                         sentTime = System.currentTimeMillis(),
                         httpStatus = result.httpCode
                     )
-                    HostAlarmManager.silenceAlarm(context)
+                    HostAlarmManager.clearAlarmOnRecovery(context)
                     AppRuntimeState.markServerReachable()
                 }
 
@@ -179,7 +179,7 @@ object QueueDispatcher {
     ) {
         var result = sender.testConnection(initialSettings)
         if (result is SendResult.Success) {
-            HostAlarmManager.silenceAlarm(context)
+            HostAlarmManager.clearAlarmOnRecovery(context)
             AppRuntimeState.markServerReachable()
             return
         }
@@ -191,7 +191,7 @@ object QueueDispatcher {
                     val refreshed = prefs.getSettings()
                     result = sender.testConnection(refreshed)
                     if (result is SendResult.Success) {
-                        HostAlarmManager.silenceAlarm(context)
+                        HostAlarmManager.clearAlarmOnRecovery(context)
                         AppRuntimeState.markServerReachable("Recovered via Private Channel: ${syncResult.newWebhookUrl}")
                         return
                     }

@@ -147,6 +147,19 @@ fun DashboardScreen(
                             color = Color.White.copy(alpha = 0.9f),
                             fontSize = 11.sp
                         )
+                        val silencedUntil = hostHealth.silencedUntilMillis
+                        if (!hostHealth.isAlarmActive && silencedUntil != null && silencedUntil > System.currentTimeMillis()) {
+                            val recheckTime = remember(silencedUntil) {
+                                SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(silencedUntil))
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Alarm silenced — rechecking connection at $recheckTime",
+                                color = Color(0xFFFDE68A),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
                         if (!urlSyncStatus.isNullOrBlank()) {
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(urlSyncStatus!!, color = Color(0xFFFDE68A), fontSize = 11.sp)

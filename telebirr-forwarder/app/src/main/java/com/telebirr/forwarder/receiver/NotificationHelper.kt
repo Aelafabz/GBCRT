@@ -6,8 +6,6 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.media.AudioAttributes
-import android.media.RingtoneManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -17,7 +15,8 @@ import com.telebirr.forwarder.ui.MainActivity
 object NotificationHelper {
 
     const val CHANNEL_ID = "telebirr_forwarder_channel"
-    const val ALARM_CHANNEL_ID = "telebirr_host_alarm_channel"
+    private const val LEGACY_ALARM_CHANNEL_ID = "telebirr_host_alarm_channel"
+    const val ALARM_CHANNEL_ID = "telebirr_host_alarm_channel_v2"
     const val SERVICE_CHANNEL_ID = "telebirr_bg_service_channel"
 
     private const val NOTIFICATION_ID = 1001
@@ -47,23 +46,19 @@ object NotificationHelper {
             }
             notificationManager.createNotificationChannel(serviceChannel)
 
-            val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            // Remove legacy channel that played layered notification sound on top of HostAlarmManager
+            notificationManager.deleteNotificationChannel(LEGACY_ALARM_CHANNEL_ID)
+
+            // Audio and vibration are managed exclusively by HostAlarmManager (single instance)
             val alarmChannel = NotificationChannel(
                 ALARM_CHANNEL_ID,
                 "Host Unreachable Alarm",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
                 description = "Alerts when the backend HTTP host cannot be reached"
-                enableVibration(true)
-                vibrationPattern = longArrayOf(0, 600, 300, 600, 300, 800)
-                setSound(
-                    alarmUri,
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ALARM)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                )
+                enableVibration(false)
+                vibrationPattern = null
+                setSound(null, null)
             }
             notificationManager.createNotificationChannel(alarmChannel)
         }
@@ -113,6 +108,8 @@ object NotificationHelper {
 
     fun showHostUnreachableAlarmNotification(context: Context, reason: String) {
         try {
+            createNotificationChannel(context)
+
             val intent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             }
@@ -121,16 +118,28 @@ object NotificationHelper {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
 
+            val silenceIntent = Intent(context, AlarmActionReceiver::class.java).apply {
+                action = AlarmActionReceiver.ACTION_SILENCE_ALARM
+            }
+            val silencePendingIntent = PendingIntent.getBroadcast(
+                context, 2, silenceIntent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+
             val builder = NotificationCompat.Builder(context, ALARM_CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_launcher_foreground)
                 .setContentTitle("SERVER UNREACHABLE ALARM")
                 .setContentText(reason)
                 .setStyle(NotificationCompat.BigTextStyle().bigText("Server HTTP host unreachable ($reason). Server may have restarted and rotated its URL."))
-                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setCategory(NotificationCompat.CATEGORY_ALARM)
-                .setVibrate(longArrayOf(0, 600, 300, 600, 300, 800))
+                .setOnlyAlertOnce(true)
+                .setSound(null)
+                .setVibrate(longArrayOf(0L))
                 .setContentIntent(pendingIntent)
-                .setAutoCancel(true)
+                .setDeleteIntent(silencePendingIntent)
+                .addAction(0, "Silence (5 min)", silencePendingIntent)
+                .setAutoCancel(false)
 
             NotificationManagerCompat.from(context).notify(ALARM_NOTIFICATION_ID, builder.build())
         } catch (_: SecurityException) {
