@@ -60,7 +60,12 @@ CRED_FILE=$(find "$CF_DIR" -maxdepth 1 -name "*.json" | head -n 1 || true)
 if [ -z "$CRED_FILE" ]; then
     echo ""
     echo "==> Step 2: Creating tunnel '$TUNNEL_NAME'..."
-    cf_run tunnel create "$TUNNEL_NAME"
+    if ! cf_run tunnel create "$TUNNEL_NAME"; then
+        echo "    Tunnel '$TUNNEL_NAME' already exists on Cloudflare without local credentials; recreating..."
+        cf_run tunnel cleanup "$TUNNEL_NAME" || true
+        cf_run tunnel delete -f "$TUNNEL_NAME"
+        cf_run tunnel create "$TUNNEL_NAME"
+    fi
     CRED_FILE=$(find "$CF_DIR" -maxdepth 1 -name "*.json" | head -n 1 || true)
 fi
 
