@@ -8,7 +8,6 @@ data class HostHealthState(
     val isHostReachable: Boolean = true,
     val isAlarmActive: Boolean = false,
     val alarmReason: String? = null,
-    val lastSyncMessage: String? = null,
     val lastCheckedAt: Long? = null,
     val silencedUntilMillis: Long? = null
 )
@@ -17,12 +16,11 @@ object AppRuntimeState {
     private val _hostHealth = MutableStateFlow(HostHealthState())
     val hostHealth: StateFlow<HostHealthState> = _hostHealth.asStateFlow()
 
-    fun markServerReachable(syncMsg: String? = null) {
+    fun markServerReachable() {
         _hostHealth.value = HostHealthState(
             isHostReachable = true,
             isAlarmActive = false,
             alarmReason = null,
-            lastSyncMessage = syncMsg ?: _hostHealth.value.lastSyncMessage,
             lastCheckedAt = System.currentTimeMillis(),
             silencedUntilMillis = null
         )
@@ -46,13 +44,6 @@ object AppRuntimeState {
         _hostHealth.value = _hostHealth.value.copy(
             isAlarmActive = false,
             silencedUntilMillis = silencedUntilMillis
-        )
-    }
-
-    fun setLastSyncMessage(msg: String) {
-        _hostHealth.value = _hostHealth.value.copy(
-            lastSyncMessage = msg,
-            lastCheckedAt = System.currentTimeMillis()
         )
     }
 }

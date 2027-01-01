@@ -349,11 +349,11 @@
         </div>
       </div>
 
-      <!-- Channel & Private URL Broadcast Card -->
+      <!-- Connection Channel Card -->
       <div class="card">
-        <h3 style="font-size: 16px; font-weight: 700; margin-bottom: 6px;">Connection Channel &amp; Private URL Broadcast</h3>
+        <h3 style="font-size: 16px; font-weight: 700; margin-bottom: 6px;">Connection Channel</h3>
         <p style="font-size: 13px; color: var(--text-muted);">
-          Configure how the Android phone connects and broadcasts rotating tunnel URLs to the private Telegram recovery channel.
+          Configure how the Android phone forwarder connects to the backend webhook.
         </p>
 
         <div class="form-row" style="margin-top: 14px;">
@@ -363,9 +363,6 @@
             <option value="emulator">Android Studio Emulator (10.0.2.2)</option>
             <option value="production">Production Public URL</option>
           </select>
-          <input type="text" id="private-channel-id-input" placeholder="Private URL Channel ID (e.g. -100...)" style="max-width: 260px;">
-          <button class="btn btn-primary btn-sm" onclick="saveChannelSettings()">Save Channel ID</button>
-          <button class="btn btn-secondary btn-sm" onclick="broadcastUrlNow()">Broadcast URL Now</button>
         </div>
 
         <div class="channel-box">
@@ -377,11 +374,10 @@
             <span id="active-endpoint-text">Loading...</span>
             <button class="btn btn-copy" onclick="copyEndpoint()">Copy URL</button>
           </div>
-          <div style="margin-top: 10px; display: flex; justify-content: space-between; align-items: center; font-size: 12px; flex-wrap: wrap; gap: 8px;">
+          <div style="margin-top: 10px; font-size: 12px;">
             <span style="color: var(--text-muted);">
               AES-256-GCM Key: <code id="active-key-text" style="color: #6ee7b7;">-</code> (configured on server)
             </span>
-            <span id="broadcast-status-text" style="color: var(--text-muted);">Last URL Broadcast: Never</span>
           </div>
         </div>
       </div>
@@ -644,7 +640,7 @@
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 10px;">
           <div>
             <h2 style="font-size: 17px; font-weight: 800;">System Activity Stream</h2>
-            <p style="font-size: 12px; color: var(--text-muted);">Auto &amp; manual approvals, complaints, auction lifecycle, URL broadcasts, and uptime/downtime events.</p>
+            <p style="font-size: 12px; color: var(--text-muted);">Auto &amp; manual approvals, complaints, auction lifecycle, and uptime/downtime events.</p>
           </div>
           <select id="activity-type-filter" onchange="fetchActivityMonitor()" style="max-width: 240px;">
             <option value="all">All Event Types</option>
@@ -655,7 +651,6 @@
             <option value="complaint_resolved">Complaints Resolved</option>
             <option value="auction_published">Auctions Published</option>
             <option value="auction_closed">Auctions Closed</option>
-            <option value="tunnel_url_changed">URL Broadcasts</option>
             <option value="server_startup">Server Startups</option>
             <option value="server_downtime">Server Downtime Events</option>
             <option value="server_shutdown">Server Shutdowns</option>
@@ -858,13 +853,6 @@
       document.getElementById('active-endpoint-text').innerText = ch.active_url;
       document.getElementById('active-key-text').innerText = ch.encryption_key_hint || (ch.encryption_key_configured ? 'Configured' : 'Not set');
       document.getElementById('channel-name-badge').innerText = ch.channels[ch.active_channel].name;
-      const privInput = document.getElementById('private-channel-id-input');
-      if (document.activeElement !== privInput && ch.private_url_channel_id) {
-        privInput.value = ch.private_url_channel_id;
-      }
-      document.getElementById('broadcast-status-text').innerText = ch.last_url_broadcast
-        ? `Last URL Broadcast: ${new Date(ch.last_url_broadcast).toLocaleString()}`
-        : 'Last URL Broadcast: Not yet sent';
 
       const statusBadge = document.getElementById('phone-status-badge');
       if (ch.last_phone_contact) {
@@ -953,32 +941,6 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ channel: selected })
       });
-      fetchDashboardData();
-    }
-
-    async function saveChannelSettings() {
-      const selected = document.getElementById('channel-select').value;
-      const privId = parseInt(document.getElementById('private-channel-id-input').value.trim(), 10);
-      await apiFetch('/api/telebirr/channel/config', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          channel: selected,
-          private_url_channel_id: isNaN(privId) ? null : privId
-        })
-      });
-      fetchDashboardData();
-      alert('Channel settings saved.');
-    }
-
-    async function broadcastUrlNow() {
-      const resp = await apiFetch('/api/telebirr/channel/broadcast', { method: 'POST' });
-      const data = await resp.json();
-      if (data.broadcast && data.broadcast.broadcasted) {
-        alert('URL broadcasted & pinned to private channel:\n' + data.broadcast.webhook_url);
-      } else {
-        alert('Broadcast skipped: ' + (data.broadcast?.reason || 'Unknown error'));
-      }
       fetchDashboardData();
     }
 

@@ -37,7 +37,7 @@ class WebhookSender {
 
     companion object {
         /**
-         * Derives the backend base URL (e.g. https://abc.trycloudflare.com) from any configured webhookUrl.
+         * Derives the backend base URL (e.g. https://api.gibichereta.com.et) from any configured webhookUrl.
          */
         fun deriveBaseUrl(webhookUrl: String): String {
             val trimmed = webhookUrl.trim().trimEnd('/')

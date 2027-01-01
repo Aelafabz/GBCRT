@@ -7,9 +7,8 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
 from app.database import engine
-from app.config import UPLOAD_DIR, get_public_base_url, PRIVATE_URL_CHANNEL_ID
+from app.config import UPLOAD_DIR
 from app.activity_service import record_server_startup, record_server_shutdown
-from app.telebirr_service import broadcast_url_to_private_channel
 from app.api import router as auction_router
 from app.telebirr_routes import router as telebirr_router
 from app.bot import bot, dp
@@ -364,16 +363,6 @@ async def lifespan(app: FastAPI):
     await init_db_schema()
     await record_server_startup()
     start_worker()
-
-    base_url = get_public_base_url()
-    if PRIVATE_URL_CHANNEL_ID and base_url.startswith("https://") and "your-domain.com" not in base_url:
-        try:
-            await broadcast_url_to_private_channel(
-                public_base_url=base_url,
-                webhook_url=f"{base_url}/api/telebirr/webhook",
-            )
-        except Exception as exc:
-            logger.warning(f"Startup private URL broadcast skipped: {exc}")
 
     polling_task = None
     if bot:

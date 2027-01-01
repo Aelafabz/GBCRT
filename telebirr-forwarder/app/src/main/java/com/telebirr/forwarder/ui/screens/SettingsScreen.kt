@@ -71,17 +71,10 @@ fun SettingsScreen(
     var retentionDays by remember(settings.retentionDays) { mutableStateOf(settings.retentionDays.toString()) }
 
     var isHostAlarmEnabled by remember(settings.isHostAlarmEnabled) { mutableStateOf(settings.isHostAlarmEnabled) }
-    var isAutoUrlSyncEnabled by remember(settings.isAutoUrlSyncEnabled) { mutableStateOf(settings.isAutoUrlSyncEnabled) }
-    var privateChannelBotToken by remember(settings.privateChannelBotToken) { mutableStateOf(settings.privateChannelBotToken) }
-    var privateChannelId by remember(settings.privateChannelId) { mutableStateOf(settings.privateChannelId) }
-    var privateFeedUrl by remember(settings.privateFeedUrl) { mutableStateOf(settings.privateFeedUrl) }
 
-    var urlSyncKey by remember(settings.urlSyncKey) { mutableStateOf(settings.urlSyncKey) }
     var isLockEnabled by remember(settings.isLockEnabled) { mutableStateOf(settings.isLockEnabled) }
     var autoLockOnBackground by remember(settings.autoLockOnBackground) { mutableStateOf(settings.autoLockOnBackground) }
     var newPasswordInput by remember { mutableStateOf("") }
-
-    val urlSyncStatus by viewModel.urlSyncStatus.collectAsState()
 
     var hasChanges by remember { mutableStateOf(false) }
 
@@ -133,11 +126,6 @@ fun SettingsScreen(
                                     isEnabled = isEnabled,
                                     retentionDays = retentionDays.toIntOrNull() ?: 7,
                                     isHostAlarmEnabled = isHostAlarmEnabled,
-                                    isAutoUrlSyncEnabled = isAutoUrlSyncEnabled,
-                                    privateChannelBotToken = privateChannelBotToken.trim(),
-                                    privateChannelId = privateChannelId.trim(),
-                                    privateFeedUrl = privateFeedUrl.trim(),
-                                    urlSyncKey = urlSyncKey.trim(),
                                     isLockEnabled = isLockEnabled,
                                     autoLockOnBackground = autoLockOnBackground,
                                     passwordHash = settings.passwordHash,
@@ -464,13 +452,6 @@ fun SettingsScreen(
                 }
             }
 
-            ManualDecryptCard(
-                urlKey = urlSyncKey,
-                onUrlKeyChange = { urlSyncKey = it; checkChanges() },
-                payloadKey = encryptionKey,
-                onUseUrl = { webhookUrl = it; checkChanges() }
-            )
-
             // 4. FORWARDING SERVER DESTINATION
             Card(
                 shape = RoundedCornerShape(12.dp),
@@ -583,7 +564,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 5. HOST ALARM & PRIVATE URL CHANNEL SYNC (f.2, f.3)
+            // 5. HOST ALARM (f.2)
             Card(
                 shape = RoundedCornerShape(12.dp),
                 colors = CardDefaults.cardColors(containerColor = CardBackground)
@@ -597,7 +578,7 @@ fun SettingsScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = StatusFailed)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Host Alarm & Private URL Channel Sync", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 15.sp)
+                        Text("Unreachable Host Alarm", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 15.sp)
                     }
 
                     Row(
@@ -613,79 +594,6 @@ fun SettingsScreen(
                             checked = isHostAlarmEnabled,
                             onCheckedChange = { isHostAlarmEnabled = it; checkChanges() }
                         )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Auto-Sync URL from Private Channel", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                            Text("Automatically fetch & update new server URL on host failure.", color = TextSecondary, fontSize = 11.sp)
-                        }
-                        Switch(
-                            checked = isAutoUrlSyncEnabled,
-                            onCheckedChange = { isAutoUrlSyncEnabled = it; checkChanges() }
-                        )
-                    }
-
-                    OutlinedTextField(
-                        value = privateChannelBotToken,
-                        onValueChange = { privateChannelBotToken = it; checkChanges() },
-                        label = { Text("Private Channel Bot Token") },
-                        placeholder = { Text("123456:ABC-...") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = TextPrimary, unfocusedTextColor = TextPrimary)
-                    )
-
-                    OutlinedTextField(
-                        value = privateChannelId,
-                        onValueChange = { privateChannelId = it; checkChanges() },
-                        label = { Text("Private Telegram Channel ID") },
-                        placeholder = { Text("-1001234567890") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = TextPrimary, unfocusedTextColor = TextPrimary)
-                    )
-
-                    OutlinedTextField(
-                        value = privateFeedUrl,
-                        onValueChange = { privateFeedUrl = it; checkChanges() },
-                        label = { Text("Alternative Private Feed URL (Optional)") },
-                        placeholder = { Text("https://...") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = TextPrimary, unfocusedTextColor = TextPrimary)
-                    )
-
-                    Button(
-                        onClick = {
-                            val testSyncSettings = settings.copy(
-                                webhookUrl = webhookUrl.trim(),
-                                encryptionKey = encryptionKey.trim(),
-                                isAutoUrlSyncEnabled = isAutoUrlSyncEnabled,
-                                privateChannelBotToken = privateChannelBotToken.trim(),
-                                privateChannelId = privateChannelId.trim(),
-                                privateFeedUrl = privateFeedUrl.trim(),
-                                urlSyncKey = urlSyncKey.trim()
-                            )
-                            viewModel.saveSettings(testSyncSettings)
-                            hasChanges = false
-                            viewModel.syncUrlFromPrivateChannel(testSyncSettings)
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(8.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = TelebirrSecondary)
-                    ) {
-                        Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Sync New URL from Private Channel Now")
-                    }
-
-                    if (!urlSyncStatus.isNullOrBlank()) {
-                        Text(urlSyncStatus!!, color = StatusInFlight, fontSize = 12.sp)
                     }
                 }
             }

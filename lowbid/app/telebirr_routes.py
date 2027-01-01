@@ -25,7 +25,6 @@ from app.validation import (
 )
 from app.telebirr_service import (
     CHANNEL_STATE,
-    broadcast_url_to_private_channel,
     decrypt_envelope,
     get_channel_info,
     set_channel_config,
@@ -90,11 +89,8 @@ class MobileComplaintResolveRequest(BaseModel):
 class ChannelConfigRequest(BaseModel):
     channel: str
     production_url: Optional[str] = None
-    public_base_url: Optional[str] = None
     encryption_key: Optional[str] = None
     encryption_enabled: Optional[bool] = None
-    private_url_channel_id: Optional[int] = None
-    broadcast_now: bool = False
 
 
 class SimulateSmsRequest(BaseModel):
@@ -756,36 +752,16 @@ async def update_channel_config(
     payload: ChannelConfigRequest,
     _admin: str = Depends(require_admin),
 ):
-    """Updates the active connection channel and broadcasts new production URLs to the private channel."""
+    """Updates the active connection channel configuration."""
     set_channel_config(
         channel=payload.channel,
         production_url=payload.production_url,
         encryption_key=payload.encryption_key,
         encryption_enabled=payload.encryption_enabled,
-        public_base_url=payload.public_base_url,
-        private_url_channel_id=payload.private_url_channel_id,
     )
-    broadcast_result = None
-    if payload.broadcast_now or payload.production_url or payload.public_base_url:
-        broadcast_result = await broadcast_url_to_private_channel(
-            public_base_url=payload.public_base_url,
-            webhook_url=payload.production_url,
-        )
     return {
         "status": "success",
         "updated": get_channel_info(),
-        "broadcast": broadcast_result,
-    }
-
-
-@router.post("/channel/broadcast")
-async def manual_broadcast_channel_url(_admin: str = Depends(require_admin)):
-    """Manually broadcasts the active server webhook URL to the private Telegram URL channel."""
-    result = await broadcast_url_to_private_channel()
-    return {
-        "status": "success" if result.get("broadcasted") else "skipped",
-        "broadcast": result,
-        "channel": get_channel_info(),
     }
 
 

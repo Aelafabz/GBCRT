@@ -1,24 +1,15 @@
 import logging
 import os
 import secrets
-import time
-from typing import Optional
-from dotenv import load_dotenv, dotenv_values
+from dotenv import load_dotenv
 
 load_dotenv()
 
 _config_logger = logging.getLogger("config")
 
-_ENV_PATH = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-    ".env",
-)
-
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 BOT_USERNAME = os.getenv("BOT_USERNAME", "")
 CHANNEL_ID = int(os.getenv("CHANNEL_ID", "0") or "0")
-PRIVATE_URL_CHANNEL_ID = int(os.getenv("PRIVATE_URL_CHANNEL_ID", "0") or "0")
-URL_BROADCAST_BOT_TOKEN = os.getenv("URL_BROADCAST_BOT_TOKEN", "") or BOT_TOKEN
 PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "http://localhost:8000").rstrip("/")
 WEBAPP_URL = os.getenv("WEBAPP_URL", f"{PUBLIC_BASE_URL}/webapp/index.html")
 UPLOAD_DIR = os.path.join(
@@ -27,68 +18,9 @@ UPLOAD_DIR = os.path.join(
 )
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 
-_runtime_public_base_url: Optional[str] = None
-_runtime_webapp_url: Optional[str] = None
-_runtime_updated_at: float = 0.0
-
-
-def set_runtime_public_urls(
-    public_base_url: Optional[str] = None,
-    webapp_url: Optional[str] = None,
-) -> None:
-    """Updates in-memory public/webapp URLs when the tunnel URL rotates."""
-    global _runtime_public_base_url, _runtime_webapp_url, _runtime_updated_at
-    if public_base_url:
-        cleaned = public_base_url.strip().rstrip("/")
-        _runtime_public_base_url = cleaned
-        if not webapp_url:
-            _runtime_webapp_url = f"{cleaned}/webapp/index.html"
-    if webapp_url:
-        _runtime_webapp_url = webapp_url.strip()
-    _runtime_updated_at = time.time()
-
-
-def _read_env_file_values() -> dict:
-    if not os.path.isfile(_ENV_PATH):
-        return {}
-    try:
-        return dotenv_values(_ENV_PATH)
-    except Exception:
-        return {}
-
-
-def _env_is_newer_than_runtime() -> bool:
-    if not os.path.isfile(_ENV_PATH):
-        return False
-    try:
-        return os.path.getmtime(_ENV_PATH) > _runtime_updated_at
-    except OSError:
-        return False
-
 
 def get_public_base_url() -> str:
-    """Returns the latest PUBLIC_BASE_URL from runtime updates or .env."""
-    if _runtime_public_base_url and not _env_is_newer_than_runtime():
-        return _runtime_public_base_url
-    env_vals = _read_env_file_values()
-    file_url = (env_vals.get("PUBLIC_BASE_URL") or "").strip().rstrip("/")
-    if file_url:
-        return file_url
-    return _runtime_public_base_url or PUBLIC_BASE_URL
-
-
-def get_webapp_url() -> str:
-    """Returns the latest WEBAPP_URL from runtime updates or .env."""
-    if _runtime_webapp_url and not _env_is_newer_than_runtime():
-        return _runtime_webapp_url
-    env_vals = _read_env_file_values()
-    file_webapp = (env_vals.get("WEBAPP_URL") or "").strip()
-    if file_webapp:
-        return file_webapp
-    file_base = (env_vals.get("PUBLIC_BASE_URL") or "").strip().rstrip("/")
-    if file_base:
-        return f"{file_base}/webapp/index.html"
-    return _runtime_webapp_url or WEBAPP_URL
+    return PUBLIC_BASE_URL
 
 DATABASE_URL = os.getenv(
     "DATABASE_URL",
@@ -104,9 +36,6 @@ def _required_key(name: str) -> str:
 
 
 TELEBIRR_ENCRYPTION_KEY = _required_key("TELEBIRR_ENCRYPTION_KEY")
-URL_SYNC_KEY = _required_key("URL_SYNC_KEY")
-if URL_SYNC_KEY == TELEBIRR_ENCRYPTION_KEY:
-    raise RuntimeError("URL_SYNC_KEY must differ from TELEBIRR_ENCRYPTION_KEY.")
 
 MERCHANT_ACCOUNT_HOLDER = os.getenv("MERCHANT_ACCOUNT_HOLDER", "LUB Auctions Ethiopia")
 MERCHANT_ACCOUNTS = {

@@ -15,8 +15,6 @@ import com.telebirr.forwarder.data.network.SendResult
 import com.telebirr.forwarder.data.network.WebhookSender
 import com.telebirr.forwarder.service.AppRuntimeState
 import com.telebirr.forwarder.service.HostAlarmManager
-import com.telebirr.forwarder.service.PrivateChannelSyncService
-import com.telebirr.forwarder.service.UrlSyncResult
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -26,7 +24,6 @@ object QueueDispatcher {
     private val dispatchMutex = Mutex()
     private val gson = Gson()
     private val sender = WebhookSender()
-    private val channelSync = PrivateChannelSyncService()
 
     suspend fun drainAndCheckHealth(
         context: Context,
@@ -53,7 +50,7 @@ object QueueDispatcher {
         val pendingMessages = dao.getPendingMessages()
         if (pendingMessages.isEmpty()) {
             if (checkHealthIfEmpty && !HostAlarmManager.isInSilenceCooldown(context)) {
-                checkServerHealthWithRecovery(context, prefs, settings)
+                checkServerHealth(context, settings)
             }
             return@withLock false
         }
@@ -67,16 +64,7 @@ object QueueDispatcher {
 
             dao.updateStatus(message.id, QueueStatus.IN_FLIGHT, System.currentTimeMillis())
 
-            var result = dispatchSingleMessage(message, settings)
-
-            // If HTTP host cannot be reached, try auto-syncing new URL from Private Channel & bounce-back retry once
-            if (WebhookSender.isHostUnreachableResult(result) && settings.isAutoUrlSyncEnabled) {
-                val syncResult = channelSync.syncWebhookUrl(settings, prefs)
-                if (syncResult is UrlSyncResult.Updated) {
-                    settings = prefs.getSettings()
-                    result = dispatchSingleMessage(message, settings)
-                }
-            }
+            val result = dispatchSingleMessage(message, settings)
 
             when (result) {
                 is SendResult.Success -> {
@@ -172,12 +160,11 @@ object QueueDispatcher {
         return sender.sendPayload(finalPayload, settings)
     }
 
-    private suspend fun checkServerHealthWithRecovery(
+    private suspend fun checkServerHealth(
         context: Context,
-        prefs: PreferencesManager,
         initialSettings: ForwarderSettings
     ) {
-        var result = sender.testConnection(initialSettings)
+        val result = sender.testConnection(initialSettings)
         if (result is SendResult.Success) {
             HostAlarmManager.clearAlarmOnRecovery(context)
             AppRuntimeState.markServerReachable()
@@ -185,19 +172,6 @@ object QueueDispatcher {
         }
 
         if (WebhookSender.isHostUnreachableResult(result)) {
-            if (initialSettings.isAutoUrlSyncEnabled) {
-                val syncResult = channelSync.syncWebhookUrl(initialSettings, prefs)
-                if (syncResult is UrlSyncResult.Updated) {
-                    val refreshed = prefs.getSettings()
-                    result = sender.testConnection(refreshed)
-                    if (result is SendResult.Success) {
-                        HostAlarmManager.clearAlarmOnRecovery(context)
-                        AppRuntimeState.markServerReachable("Recovered via Private Channel: ${syncResult.newWebhookUrl}")
-                        return
-                    }
-                }
-            }
-
             val reason = when (result) {
                 is SendResult.NetworkError -> result.message
                 is SendResult.ServerError -> result.message

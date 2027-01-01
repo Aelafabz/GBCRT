@@ -23,7 +23,6 @@ os.environ["ADMIN_API_TOKEN"] = "test-admin-bearer-token"
 os.environ["TELEBIRR_API_KEY"] = "test-mobile-webhook-key"
 os.environ["ADMIN_SESSION_SECRET"] = "test-session-secret-hmac-key"
 os.environ["TELEBIRR_ENCRYPTION_KEY"] = "test-telebirr-encryption-key-2026-x"
-os.environ["URL_SYNC_KEY"] = "test-url-sync-encryption-key-2026-y"
 
 import app.database
 import app.auth
@@ -37,7 +36,7 @@ app.database.AsyncSessionLocal = async_sessionmaker(
 app.activity_service.AsyncSessionLocal = app.database.AsyncSessionLocal
 
 from main import app as fastapi_app, init_db_schema
-from app.config import TELEBIRR_ENCRYPTION_KEY, URL_SYNC_KEY
+from app.config import TELEBIRR_ENCRYPTION_KEY
 from app.telebirr_service import decrypt_envelope, encrypt_envelope
 from app.validation import (
     validate_bid_amount,
@@ -90,15 +89,14 @@ def test_validation_filters():
         validate_bid_amount("-5")
 
 
-def test_url_broadcast_encryption_roundtrip():
+def test_webhook_encryption_roundtrip():
     payload = {
-        "event": "server_url_update",
-        "public_base_url": "https://demo-tunnel.trycloudflare.com",
-        "webhook_url": "https://demo-tunnel.trycloudflare.com/api/telebirr/webhook",
+        "queue_id": "q-roundtrip",
+        "parsed_transaction": {"transaction_id": "TXROUND01", "amount": 50.00},
     }
-    env = encrypt_envelope(payload, URL_SYNC_KEY)
-    dec = decrypt_envelope(env, URL_SYNC_KEY)
-    assert dec["webhook_url"] == payload["webhook_url"]
+    env = encrypt_envelope(payload, TELEBIRR_ENCRYPTION_KEY)
+    dec = decrypt_envelope(env, TELEBIRR_ENCRYPTION_KEY)
+    assert dec["parsed_transaction"]["transaction_id"] == "TXROUND01"
 
 
 def test_end_to_end_user_admin_mobile_flows():

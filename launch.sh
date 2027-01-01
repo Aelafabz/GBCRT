@@ -118,7 +118,6 @@ ensure_env_secret() {
 }
 
 ensure_env_secret "TELEBIRR_ENCRYPTION_KEY" "replace-with-random-32-byte-secret"
-ensure_env_secret "URL_SYNC_KEY" "replace-with-random-url-sync-key"
 ensure_env_secret "TELEBIRR_API_KEY" "replace-with-random-mobile-api-key"
 ensure_env_secret "ADMIN_DASHBOARD_PASSWORD" "replace-with-strong-admin-password"
 ensure_env_secret "ADMIN_API_TOKEN" "replace-with-random-admin-api-token"
@@ -133,9 +132,6 @@ fi
 
 # Ensure lowbid/cloudflared exists as a directory before bind-mounting
 mkdir -p "$ROOT_DIR/lowbid/cloudflared"
-
-# Record current PUBLIC_BASE_URL before starting so we can detect the fresh tunnel URL
-OLD_URL=$(awk -F= '/^PUBLIC_BASE_URL=/{print $2; exit}' "$ENV_FILE" || true)
 
 echo "==> Building and starting db, redis, app, and cloudflared..."
 cd "$ROOT_DIR"
@@ -166,53 +162,22 @@ if [ "$healthy" -ne 1 ]; then
     exit 1
 fi
 
-TUNNEL_TOKEN=$(awk -F= '/^CLOUDFLARE_TUNNEL_TOKEN=/{print substr($0, index($0,$2)); exit}' "$ENV_FILE" || true)
+NEW_URL=$(awk -F= '/^PUBLIC_BASE_URL=/{print $2; exit}' "$ENV_FILE" || true)
+NEW_URL="${NEW_URL:-https://gibichereta.com.et}"
 WEBHOOK_URL=$(awk -F= '/^TELEBIRR_WEBHOOK_URL=/{print substr($0, index($0,$2)); exit}' "$ENV_FILE" || true)
-
-if [ -f "$ROOT_DIR/lowbid/cloudflared/config.yml" ] || [ -n "$TUNNEL_TOKEN" ]; then
-    NEW_URL=$(awk -F= '/^PUBLIC_BASE_URL=/{print $2; exit}' "$ENV_FILE" || true)
-    NEW_URL="${NEW_URL:-https://gibichereta.com.et}"
-    echo "==> Named Cloudflare Tunnel configured for ${NEW_URL}"
-else
-    echo "==> Waiting for Cloudflare Quick Tunnel URL to sync into $ENV_FILE..."
-    NEW_URL=""
-    i=0
-    while [ "$i" -lt 30 ]; do
-        CUR_URL=$(awk -F= '/^PUBLIC_BASE_URL=/{print $2; exit}' "$ENV_FILE" || true)
-        case "$CUR_URL" in
-            https://*.trycloudflare.com)
-                if [ "$CUR_URL" != "$OLD_URL" ] || $DOCKER logs --tail=30 lub_cloudflared 2>&1 | grep -q "Synced live URL to app: $CUR_URL"; then
-                    NEW_URL="$CUR_URL"
-                    break
-                fi
-                ;;
-        esac
-        i=$((i + 1))
-        sleep 2
-    done
-
-    if [ -z "$NEW_URL" ]; then
-        NEW_URL=$(awk -F= '/^PUBLIC_BASE_URL=/{print $2; exit}' "$ENV_FILE" || true)
-        echo "WARNING: Timed out waiting for a new trycloudflare.com URL. Check: docker logs lub_cloudflared" >&2
-    fi
-fi
-
-WEBHOOK_URL="${WEBHOOK_URL:-${NEW_URL}/api/telebirr/webhook}"
+WEBHOOK_URL="${WEBHOOK_URL:-https://api.gibichereta.com.et/api/telebirr/webhook}"
 
 echo ""
 echo "================================================================"
-echo "  Stack is UP and ready for testing!"
+echo "  Stack is UP and ready!"
 echo "================================================================"
 echo "  Local Dashboard:   http://localhost:${APP_PORT}/dashboard"
-if [ -n "$NEW_URL" ]; then
-    echo "  Public URL:        ${NEW_URL}"
-    echo "  Public Dashboard:  ${NEW_URL}/dashboard"
-    echo "  Android Webhook:   ${WEBHOOK_URL}"
-    echo "  Telegram WebApp:   ${NEW_URL}/webapp/index.html"
-fi
-echo "  Env file synced:   ${ENV_FILE}"
+echo "  Public URL:        ${NEW_URL}"
+echo "  Public Dashboard:  ${NEW_URL}/dashboard"
+echo "  Android Webhook:   ${WEBHOOK_URL}"
+echo "  Telegram WebApp:   ${NEW_URL}/webapp/index.html"
+echo "  Env file:          ${ENV_FILE}"
 echo "================================================================"
-echo "  On power outages / reboots: Alpine OpenRC starts Docker,"
-echo "  Docker restarts db/redis/app/cloudflared automatically, and"
-echo "  lub_cloudflared updates lowbid/.env + live app URL."
+echo "  On power outages / reboots: Alpine OpenRC starts Docker and"
+echo "  restarts db, redis, app, and cloudflared automatically."
 echo "================================================================"

@@ -17,13 +17,12 @@ _TEST_DB_FILE = os.path.join(tempfile.gettempdir(), f"lub_webapp_test_{uuid.uuid
 os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{_TEST_DB_FILE}"
 os.environ["BOT_TOKEN"] = "123456:TEST_BOT_TOKEN_FOR_WEBAPP"
 os.environ["CHANNEL_ID"] = "0"
-os.environ["PUBLIC_BASE_URL"] = "https://demo-auction.trycloudflare.com"
+os.environ["PUBLIC_BASE_URL"] = "https://gibichereta.com.et"
 os.environ["ADMIN_DASHBOARD_PASSWORD"] = "test-admin-password-2026"
 os.environ["ADMIN_API_TOKEN"] = "test-admin-bearer-token"
 os.environ["TELEBIRR_API_KEY"] = "test-mobile-webhook-key"
 os.environ["ADMIN_SESSION_SECRET"] = "test-session-secret-hmac-key"
 os.environ["TELEBIRR_ENCRYPTION_KEY"] = "test-telebirr-encryption-key-2026-x"
-os.environ["URL_SYNC_KEY"] = "test-url-sync-encryption-key-2026-y"
 
 import app.database
 import app.activity_service

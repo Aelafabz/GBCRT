@@ -21,8 +21,6 @@ import com.telebirr.forwarder.service.AppRuntimeState
 import com.telebirr.forwarder.service.ForwarderForegroundService
 import com.telebirr.forwarder.service.HostAlarmManager
 import com.telebirr.forwarder.service.HostHealthState
-import com.telebirr.forwarder.service.PrivateChannelSyncService
-import com.telebirr.forwarder.service.UrlSyncResult
 import com.telebirr.forwarder.worker.WorkScheduler
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -65,7 +63,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val dao = db.queuedMessageDao()
     private val prefs = PreferencesManager(application)
     private val webhookSender = WebhookSender()
-    private val channelSync = PrivateChannelSyncService()
     private val networkMonitor = NetworkMonitor(application)
     private val gson = Gson()
 
@@ -158,9 +155,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _lockError = MutableStateFlow<String?>(null)
     val lockError: StateFlow<String?> = _lockError.asStateFlow()
 
-    private val _urlSyncStatus = MutableStateFlow<String?>(null)
-    val urlSyncStatus: StateFlow<String?> = _urlSyncStatus.asStateFlow()
-
     init {
         HostAlarmManager.getSilenceUntilMs(application)?.let { until ->
             AppRuntimeState.silenceAlarm(silencedUntilMillis = until)
@@ -222,29 +216,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun silenceHostAlarm() {
         HostAlarmManager.silenceAlarmManually(getApplication())
-    }
-
-    fun syncUrlFromPrivateChannel(settingsOverride: ForwarderSettings? = null) {
-        viewModelScope.launch {
-            _urlSyncStatus.value = "Checking private channel for updated server URL..."
-            val targetSettings = settingsOverride ?: prefs.getSettings()
-            when (val res = channelSync.syncWebhookUrl(targetSettings, prefs)) {
-                is UrlSyncResult.Updated -> {
-                    _urlSyncStatus.value = "Updated URL (${res.source}): ${res.newWebhookUrl}"
-                    HostAlarmManager.clearAlarmOnRecovery(getApplication())
-                    triggerSync()
-                }
-                is UrlSyncResult.Unchanged -> {
-                    _urlSyncStatus.value = "URL already up to date: ${res.currentUrl}"
-                }
-                is UrlSyncResult.NotConfigured -> {
-                    _urlSyncStatus.value = res.reason
-                }
-                is UrlSyncResult.Error -> {
-                    _urlSyncStatus.value = "URL sync error: ${res.message}"
-                }
-            }
-        }
     }
 
     fun refreshComplaints(status: String = "all") {

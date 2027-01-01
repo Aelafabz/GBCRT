@@ -11,7 +11,6 @@ if os.path.exists("test_realms.db"):
 os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///test_realms.db"
 os.environ["BOT_TOKEN"] = ""
 os.environ["TELEBIRR_ENCRYPTION_KEY"] = "test-telebirr-encryption-key-2026-x"
-os.environ["URL_SYNC_KEY"] = "test-url-sync-encryption-key-2026-y"
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession

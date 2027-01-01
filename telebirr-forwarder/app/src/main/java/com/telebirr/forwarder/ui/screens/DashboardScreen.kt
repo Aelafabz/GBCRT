@@ -45,7 +45,6 @@ fun DashboardScreen(
     val isOnline by viewModel.isOnline.collectAsState()
     val settings by viewModel.settings.collectAsState()
     val hostHealth by viewModel.hostHealth.collectAsState()
-    val urlSyncStatus by viewModel.urlSyncStatus.collectAsState()
 
     var selectedFilter by remember { mutableStateOf<QueueStatus?>(null) }
     var showStatsDetails by remember { mutableStateOf(false) }
@@ -143,7 +142,7 @@ fun DashboardScreen(
                         }
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = hostHealth.alarmReason ?: "Server may have restarted and changed URL.",
+                            text = hostHealth.alarmReason ?: "Cannot reach the configured webhook server.",
                             color = Color.White.copy(alpha = 0.9f),
                             fontSize = 11.sp
                         )
@@ -160,19 +159,15 @@ fun DashboardScreen(
                                 fontWeight = FontWeight.Medium
                             )
                         }
-                        if (!urlSyncStatus.isNullOrBlank()) {
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(urlSyncStatus!!, color = Color(0xFFFDE68A), fontSize = 11.sp)
-                        }
                         Spacer(modifier = Modifier.height(8.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
-                                onClick = { viewModel.syncUrlFromPrivateChannel() },
+                                onClick = { viewModel.triggerSync() },
                                 colors = ButtonDefaults.buttonColors(containerColor = TelebirrSecondary),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                 shape = RoundedCornerShape(8.dp)
                             ) {
-                                Text("Sync URL Now", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                Text("Retry Now", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
                             if (hostHealth.isAlarmActive) {
                                 OutlinedButton(

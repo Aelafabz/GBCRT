@@ -17,7 +17,7 @@ from aiogram.types import (
 )
 from sqlalchemy import text
 
-from app.config import BOT_TOKEN, get_webapp_url
+from app.config import BOT_TOKEN, WEBAPP_URL
 from app.database import AsyncSessionLocal
 from app.validation import is_user_registered, check_rate_limit_quota
 
@@ -37,7 +37,7 @@ BTN_COMPLAINT = "Submit Complaint"
 
 
 def _webapp_url(item_id: str | None = None, view: str | None = None) -> str:
-    base = get_webapp_url().split("?", 1)[0]
+    base = WEBAPP_URL.split("?", 1)[0]
     params: dict[str, str] = {}
     if item_id:
         params["item_id"] = item_id
