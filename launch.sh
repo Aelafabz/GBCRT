@@ -131,6 +131,9 @@ if [ "$existing_proj" = "lowbid" ]; then
     $DOCKER compose -f "$ROOT_DIR/lowbid/docker-compose.yml" down --remove-orphans
 fi
 
+# Ensure lowbid/cloudflared exists as a directory before bind-mounting
+mkdir -p "$ROOT_DIR/lowbid/cloudflared"
+
 # Record current PUBLIC_BASE_URL before starting so we can detect the fresh tunnel URL
 OLD_URL=$(awk -F= '/^PUBLIC_BASE_URL=/{print $2; exit}' "$ENV_FILE" || true)
 
@@ -163,27 +166,38 @@ if [ "$healthy" -ne 1 ]; then
     exit 1
 fi
 
-echo "==> Waiting for Cloudflare Quick Tunnel URL to sync into $ENV_FILE..."
-NEW_URL=""
-i=0
-while [ "$i" -lt 30 ]; do
-    CUR_URL=$(awk -F= '/^PUBLIC_BASE_URL=/{print $2; exit}' "$ENV_FILE" || true)
-    case "$CUR_URL" in
-        https://*.trycloudflare.com)
-            if [ "$CUR_URL" != "$OLD_URL" ] || $DOCKER logs --tail=30 lub_cloudflared 2>&1 | grep -q "Synced live URL to app: $CUR_URL"; then
-                NEW_URL="$CUR_URL"
-                break
-            fi
-            ;;
-    esac
-    i=$((i + 1))
-    sleep 2
-done
+TUNNEL_TOKEN=$(awk -F= '/^CLOUDFLARE_TUNNEL_TOKEN=/{print substr($0, index($0,$2)); exit}' "$ENV_FILE" || true)
+WEBHOOK_URL=$(awk -F= '/^TELEBIRR_WEBHOOK_URL=/{print substr($0, index($0,$2)); exit}' "$ENV_FILE" || true)
 
-if [ -z "$NEW_URL" ]; then
+if [ -f "$ROOT_DIR/lowbid/cloudflared/config.yml" ] || [ -n "$TUNNEL_TOKEN" ]; then
     NEW_URL=$(awk -F= '/^PUBLIC_BASE_URL=/{print $2; exit}' "$ENV_FILE" || true)
-    echo "WARNING: Timed out waiting for a new trycloudflare.com URL. Check: docker logs lub_cloudflared" >&2
+    NEW_URL="${NEW_URL:-https://gibichereta.com.et}"
+    echo "==> Named Cloudflare Tunnel configured for ${NEW_URL}"
+else
+    echo "==> Waiting for Cloudflare Quick Tunnel URL to sync into $ENV_FILE..."
+    NEW_URL=""
+    i=0
+    while [ "$i" -lt 30 ]; do
+        CUR_URL=$(awk -F= '/^PUBLIC_BASE_URL=/{print $2; exit}' "$ENV_FILE" || true)
+        case "$CUR_URL" in
+            https://*.trycloudflare.com)
+                if [ "$CUR_URL" != "$OLD_URL" ] || $DOCKER logs --tail=30 lub_cloudflared 2>&1 | grep -q "Synced live URL to app: $CUR_URL"; then
+                    NEW_URL="$CUR_URL"
+                    break
+                fi
+                ;;
+        esac
+        i=$((i + 1))
+        sleep 2
+    done
+
+    if [ -z "$NEW_URL" ]; then
+        NEW_URL=$(awk -F= '/^PUBLIC_BASE_URL=/{print $2; exit}' "$ENV_FILE" || true)
+        echo "WARNING: Timed out waiting for a new trycloudflare.com URL. Check: docker logs lub_cloudflared" >&2
+    fi
 fi
+
+WEBHOOK_URL="${WEBHOOK_URL:-${NEW_URL}/api/telebirr/webhook}"
 
 echo ""
 echo "================================================================"
@@ -193,7 +207,7 @@ echo "  Local Dashboard:   http://localhost:${APP_PORT}/dashboard"
 if [ -n "$NEW_URL" ]; then
     echo "  Public URL:        ${NEW_URL}"
     echo "  Public Dashboard:  ${NEW_URL}/dashboard"
-    echo "  Android Webhook:   ${NEW_URL}/api/telebirr/webhook"
+    echo "  Android Webhook:   ${WEBHOOK_URL}"
     echo "  Telegram WebApp:   ${NEW_URL}/webapp/index.html"
 fi
 echo "  Env file synced:   ${ENV_FILE}"

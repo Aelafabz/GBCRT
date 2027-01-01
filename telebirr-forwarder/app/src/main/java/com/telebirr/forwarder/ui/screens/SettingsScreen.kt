@@ -492,7 +492,7 @@ fun SettingsScreen(
                         value = webhookUrl,
                         onValueChange = { webhookUrl = it; checkChanges() },
                         label = { Text("Webhook / Endpoint URL") },
-                        placeholder = { Text("https://your-server.trycloudflare.com/api/telebirr/webhook") },
+                        placeholder = { Text("https://api.gibichereta.com.et/api/telebirr/webhook") },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                         colors = OutlinedTextFieldDefaults.colors(

@@ -48,4 +48,26 @@ class SecurityAndUrlSyncTest {
         assertEquals("https://new-host.trycloudflare.com/api/telebirr/webhook", updated.newWebhookUrl)
         assertEquals("2026-12-19T00:00:00Z", updated.issuedAt)
     }
+
+    @Test
+    fun parseBroadcastTextAllowsCustomDomainAndSubdomainsAndRejectsUntrusted() {
+        val key = "unit-test-url-sync-key-at-least-24-chars"
+        val svc = PrivateChannelSyncService()
+
+        for (url in listOf(
+            "https://gibichereta.com.et/api/telebirr/webhook",
+            "https://api.gibichereta.com.et/api/telebirr/webhook"
+        )) {
+            val payload = """{"event":"server_url_update","webhook_url":"$url","timestamp":"2027-01-01T00:00:00Z"}"""
+            val msg = "#GIBI_URL_SYNC\n" + Gson().toJson(CryptoManager.encrypt(payload, key))
+            val res = svc.parseBroadcastText(msg, key, "Telegram Private Channel")
+            assertTrue(res is UrlSyncResult.Updated)
+            assertEquals(url, (res as UrlSyncResult.Updated).newWebhookUrl)
+        }
+
+        val badPayload = """{"event":"server_url_update","webhook_url":"https://evil.com/api/telebirr/webhook","timestamp":"2027-01-01T00:00:00Z"}"""
+        val badMsg = "#GIBI_URL_SYNC\n" + Gson().toJson(CryptoManager.encrypt(badPayload, key))
+        val badRes = svc.parseBroadcastText(badMsg, key, "Telegram Private Channel")
+        assertTrue(badRes is UrlSyncResult.Error)
+    }
 }

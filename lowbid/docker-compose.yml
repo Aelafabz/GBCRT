@@ -67,12 +67,19 @@ services:
       dockerfile: Dockerfile.tunnel
     container_name: lub_cloudflared
     restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
     environment:
       TUNNEL_TARGET: http://app:8000
       APP_INTERNAL_URL: http://app:8000
       ENV_FILE: /config/.env
+      CLOUDFLARE_TUNNEL_NAME: ${CLOUDFLARE_TUNNEL_NAME:-gbcrt}
+      PUBLIC_DOMAIN: ${PUBLIC_DOMAIN:-gibichereta.com.et}
+      CLOUDFLARE_TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
     volumes:
       - ./.env:/config/.env
+      - ./cloudflared:/etc/cloudflared
     depends_on:
       app:
         condition: service_healthy

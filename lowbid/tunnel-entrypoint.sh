@@ -48,12 +48,21 @@ update_env_file() {
     fi
 }
 
+read_env_var() {
+    key="$1"
+    if [ ! -f "$ENV_FILE" ]; then
+        return 0
+    fi
+    awk -F= -v k="$key" '$1==k{print substr($0, index($0,$2)); exit}' "$ENV_FILE" || true
+}
+
 notify_app() {
     url="$1"
-    payload=$(printf '{"channel":"production","production_url":"%s/api/telebirr/webhook","public_base_url":"%s"}' "$url" "$url")
+    webhook_url="${2:-${url}/api/telebirr/webhook}"
+    payload=$(printf '{"channel":"production","production_url":"%s","public_base_url":"%s"}' "$webhook_url" "$url")
     admin_token="${ADMIN_API_TOKEN:-}"
-    if [ -z "$admin_token" ] && [ -f "$ENV_FILE" ]; then
-        admin_token=$(awk -F= '/^ADMIN_API_TOKEN=/{print substr($0, index($0,$2)); exit}' "$ENV_FILE" || true)
+    if [ -z "$admin_token" ]; then
+        admin_token=$(read_env_var "ADMIN_API_TOKEN")
     fi
     if [ -z "$admin_token" ]; then
         printf '[tunnel-sync] ADMIN_API_TOKEN not set; skipping HTTP sync (app reads %s)\n' "$ENV_FILE" >&2
@@ -76,9 +85,54 @@ notify_app() {
 
 sync_url() {
     url="$1"
+    webhook_url="${2:-}"
     update_env_file "$url"
-    notify_app "$url"
+    notify_app "$url" "$webhook_url"
 }
+
+TUNNEL_CONFIG="${CLOUDFLARE_CONFIG_FILE:-/etc/cloudflared/config.yml}"
+TUNNEL_TOKEN="${CLOUDFLARE_TUNNEL_TOKEN:-}"
+if [ -z "$TUNNEL_TOKEN" ]; then
+    TUNNEL_TOKEN=$(read_env_var "CLOUDFLARE_TUNNEL_TOKEN")
+fi
+
+if [ -f "$TUNNEL_CONFIG" ]; then
+    PUBLIC_URL=$(read_env_var "PUBLIC_BASE_URL")
+    PUBLIC_URL="${PUBLIC_URL:-https://${PUBLIC_DOMAIN:-gibichereta.com.et}}"
+    WEBHOOK_URL=$(read_env_var "TELEBIRR_WEBHOOK_URL")
+    WEBHOOK_URL="${WEBHOOK_URL:-https://api.${PUBLIC_DOMAIN:-gibichereta.com.et}/api/telebirr/webhook}"
+    TUNNEL_NAME=$(read_env_var "CLOUDFLARE_TUNNEL_NAME")
+    TUNNEL_NAME="${TUNNEL_NAME:-${CLOUDFLARE_TUNNEL_NAME:-gbcrt}}"
+
+    notify_app "$PUBLIC_URL" "$WEBHOOK_URL" &
+
+    while true; do
+        printf '[tunnel-sync] Starting locally-managed Cloudflare Tunnel (%s) for %s...\n' "$TUNNEL_NAME" "$PUBLIC_URL"
+        cloudflared tunnel --no-autoupdate --config "$TUNNEL_CONFIG" run "$TUNNEL_NAME" &
+        CF_PID=$!
+        wait "$CF_PID" || true
+        CF_PID=""
+        printf '[tunnel-sync] cloudflared exited; restarting in 5s...\n'
+        sleep 5
+    done
+elif [ -n "$TUNNEL_TOKEN" ]; then
+    PUBLIC_URL=$(read_env_var "PUBLIC_BASE_URL")
+    PUBLIC_URL="${PUBLIC_URL:-https://${PUBLIC_DOMAIN:-gibichereta.com.et}}"
+    WEBHOOK_URL=$(read_env_var "TELEBIRR_WEBHOOK_URL")
+    WEBHOOK_URL="${WEBHOOK_URL:-${PUBLIC_URL%/}/api/telebirr/webhook}"
+
+    notify_app "$PUBLIC_URL" "$WEBHOOK_URL" &
+
+    while true; do
+        printf '[tunnel-sync] Starting Named Cloudflare Tunnel for %s...\n' "$PUBLIC_URL"
+        cloudflared tunnel --no-autoupdate run --token "$TUNNEL_TOKEN" &
+        CF_PID=$!
+        wait "$CF_PID" || true
+        CF_PID=""
+        printf '[tunnel-sync] cloudflared exited; restarting in 5s...\n'
+        sleep 5
+    done
+fi
 
 while true; do
     rm -f "$FIFO"

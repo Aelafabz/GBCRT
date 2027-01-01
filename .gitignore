@@ -2,6 +2,7 @@
 # Secrets & local config
 .env
 lowbid/.env
+lowbid/cloudflared/
 telebirr-forwarder/local.properties
 
 # Python / venv / DBs

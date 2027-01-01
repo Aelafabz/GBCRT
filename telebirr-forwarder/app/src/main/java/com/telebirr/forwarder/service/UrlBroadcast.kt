@@ -8,8 +8,8 @@ import java.net.URI
 
 /** Decrypts and validates a URL broadcast. Plaintext is never accepted. */
 object UrlBroadcast {
-    // Add your own domain here if the server will move to one, e.g. ".example.com"
-    private val ALLOWED_SUFFIXES = listOf(".trycloudflare.com")
+    private val ALLOWED_EXACT_HOSTS = setOf("gibichereta.com.et")
+    private val ALLOWED_SUFFIXES = listOf(".gibichereta.com.et", ".trycloudflare.com")
 
     data class Link(val webhookUrl: String, val issuedAt: String)
 
@@ -28,7 +28,8 @@ object UrlBroadcast {
         val issuedAt = obj.get("timestamp").asString
         val uri = URI(url)
         val host = uri.host?.lowercase() ?: ""
-        require(uri.scheme == "https" && uri.userInfo == null && ALLOWED_SUFFIXES.any { host.endsWith(it) }) {
+        val allowedHost = host in ALLOWED_EXACT_HOSTS || ALLOWED_SUFFIXES.any { host.endsWith(it) }
+        require(uri.scheme == "https" && uri.userInfo == null && allowedHost) {
             "URL is not on an allowed HTTPS domain."
         }
         return Link(url, issuedAt)
