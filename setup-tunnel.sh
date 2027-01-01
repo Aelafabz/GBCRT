@@ -38,8 +38,9 @@ fi
 
 cf_run() {
     $DOCKER run --rm -it \
-        -v "$CF_DIR:/home/nonroot/.cloudflared" \
-        -v "$CF_DIR:/root/.cloudflared" \
+        -u "$(id -u):$(id -g)" \
+        -e HOME=/tmp/cfhome \
+        -v "$CF_DIR:/tmp/cfhome/.cloudflared" \
         cloudflare/cloudflared:latest "$@"
 }
 
