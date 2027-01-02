@@ -13,7 +13,7 @@ import com.telebirr.forwarder.data.model.QueuedMessageEntity
 import com.telebirr.forwarder.data.model.WebhookPayload
 import com.telebirr.forwarder.data.network.SendResult
 import com.telebirr.forwarder.data.network.WebhookSender
-import com.telebirr.forwarder.service.AppRuntimeState
+import com.telebirr.forwarder.receiver.RetroSmsScanner
 import com.telebirr.forwarder.service.HostAlarmManager
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -31,10 +31,14 @@ object QueueDispatcher {
     ): Boolean = dispatchMutex.withLock {
         val prefs = PreferencesManager(context)
         val dao = AppDatabase.getDatabase(context).queuedMessageDao()
+
+        // Always scan the last 20 minutes of SMS inbox regardless of the forwarder toggle
+        RetroSmsScanner.scanLast20Minutes(context)
+
         var settings = prefs.getSettings()
 
         if (!settings.isEnabled) {
-            Log.d(TAG, "Forwarder service is disabled. Skipping dispatch.")
+            Log.d(TAG, "Forwarder service is paused. Skipping dispatch.")
             return@withLock false
         }
 
@@ -73,8 +77,7 @@ object QueueDispatcher {
                         sentTime = System.currentTimeMillis(),
                         httpStatus = result.httpCode
                     )
-                    HostAlarmManager.clearAlarmOnRecovery(context)
-                    AppRuntimeState.markServerReachable()
+                    HostAlarmManager.recordHostReachable(context)
                 }
 
                 is SendResult.NetworkError -> {
@@ -85,11 +88,11 @@ object QueueDispatcher {
                         attemptTime = System.currentTimeMillis(),
                         retryCount = message.retryCount + 1
                     )
-                    if (settings.isHostAlarmEnabled) {
-                        HostAlarmManager.triggerAlarm(context, result.message)
-                    } else {
-                        AppRuntimeState.markServerUnreachable(result.message, alarmTriggered = false)
-                    }
+                    HostAlarmManager.handleUnreachableHost(
+                        context,
+                        result.message,
+                        settings.isHostAlarmEnabled
+                    )
                     hasTransientFailure = true
                     break
                 }
@@ -103,11 +106,11 @@ object QueueDispatcher {
                         retryCount = message.retryCount + 1
                     )
                     if (WebhookSender.isHostUnreachableResult(result)) {
-                        if (settings.isHostAlarmEnabled) {
-                            HostAlarmManager.triggerAlarm(context, result.message)
-                        } else {
-                            AppRuntimeState.markServerUnreachable(result.message, alarmTriggered = false)
-                        }
+                        HostAlarmManager.handleUnreachableHost(
+                            context,
+                            result.message,
+                            settings.isHostAlarmEnabled
+                        )
                     }
                     hasTransientFailure = true
                     break
@@ -166,8 +169,7 @@ object QueueDispatcher {
     ) {
         val result = sender.testConnection(initialSettings)
         if (result is SendResult.Success) {
-            HostAlarmManager.clearAlarmOnRecovery(context)
-            AppRuntimeState.markServerReachable()
+            HostAlarmManager.recordHostReachable(context)
             return
         }
 
@@ -177,11 +179,11 @@ object QueueDispatcher {
                 is SendResult.ServerError -> result.message
                 else -> "Host unreachable"
             }
-            if (initialSettings.isHostAlarmEnabled) {
-                HostAlarmManager.triggerAlarm(context, reason)
-            } else {
-                AppRuntimeState.markServerUnreachable(reason, alarmTriggered = false)
-            }
+            HostAlarmManager.handleUnreachableHost(
+                context,
+                reason,
+                initialSettings.isHostAlarmEnabled
+            )
         }
     }
 }

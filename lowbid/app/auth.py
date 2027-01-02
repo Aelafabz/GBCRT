@@ -15,12 +15,12 @@ ADMIN_SESSION_COOKIE_NAME = "gibi_admin_session"
 
 def verify_telegram_webapp_data(init_data: str) -> dict:
     if not init_data:
-        raise HTTPException(status_code=401, detail="Missing Telegram initData header")
+        raise HTTPException(status_code=401, detail="Missing Telegram session header")
 
     try:
         parsed_data = dict(parse_qsl(init_data, strict_parsing=True))
     except ValueError:
-        raise HTTPException(status_code=400, detail="Malformed initData string")
+        raise HTTPException(status_code=400, detail="Malformed session data")
 
     if "hash" not in parsed_data:
         raise HTTPException(status_code=401, detail="Missing signature hash")
@@ -52,7 +52,7 @@ def verify_telegram_webapp_data(init_data: str) -> dict:
 
     user_data = json.loads(parsed_data.get("user", "{}"))
     if not user_data.get("id"):
-        raise HTTPException(status_code=400, detail="User ID missing in initData payload")
+        raise HTTPException(status_code=400, detail="User ID missing in session data")
 
     return user_data
 

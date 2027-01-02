@@ -377,7 +377,7 @@ fun SettingsScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.Security, contentDescription = null, tint = StatusInFlight)
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Payload Encryption (AES-256-GCM)", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 15.sp)
+                            Text("Payload Encryption", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 15.sp)
                         }
                         Switch(
                             checked = isEncryptionEnabled,
@@ -393,7 +393,7 @@ fun SettingsScreen(
                     }
 
                     Text(
-                        "Payloads are encrypted on-device with AES-256-GCM authenticated encryption before leaving the phone, and decrypted on your server.",
+                        "Messages are encrypted on-device before leaving the phone and decrypted on your server.",
                         color = TextSecondary,
                         fontSize = 12.sp
                     )

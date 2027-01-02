@@ -510,9 +510,11 @@ async def file_purgatory_complaint(
         )
         purgatory = res.mappings().first()
 
-        if purgatory:
+        if purgatory and purgatory["status"] != "moved_to_hell":
             if purgatory["status"] == "matched":
                 raise HTTPException(status_code=400, detail="This bid is already confirmed.")
+            if purgatory["status"] != "pending_match":
+                raise HTTPException(status_code=400, detail="A complaint has already been submitted for this bid.")
 
             await db.execute(
                 text("""
@@ -520,14 +522,12 @@ async def file_purgatory_complaint(
                     SET status = 'complaint_submitted',
                         complaint_at = CURRENT_TIMESTAMP,
                         complaint_notes = :notes,
-                        claimed_tx_id = COALESCE(:tx_id, claimed_tx_id),
                         manual_eval_status = 'pending_review'
                     WHERE purgatory_id = :p_id
                 """),
                 {
                     "p_id": str(purgatory_id),
                     "notes": clean_notes,
-                    "tx_id": clean_tx,
                 }
             )
 
@@ -580,6 +580,8 @@ async def file_purgatory_complaint(
         )
         hell = hell_res.mappings().first()
         if hell:
+            if hell["status"] != "unclaimed":
+                raise HTTPException(status_code=400, detail="A complaint has already been submitted or resolved for this bid.")
             deadline = hell["complaint_deadline"]
             if isinstance(deadline, str):
                 deadline = datetime.fromisoformat(deadline.replace("Z", "+00:00"))
@@ -593,14 +595,12 @@ async def file_purgatory_complaint(
                     UPDATE bids_hell
                     SET status = 'complaint_submitted',
                         complaint_submitted_at = CURRENT_TIMESTAMP,
-                        complaint_notes = :notes,
-                        claimed_tx_id = COALESCE(:tx_id, claimed_tx_id)
+                        complaint_notes = :notes
                     WHERE purgatory_id = :p_id
                 """),
                 {
                     "p_id": str(purgatory_id),
                     "notes": clean_notes,
-                    "tx_id": clean_tx,
                 }
             )
 

@@ -27,14 +27,15 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.telebirr.forwarder.BuildConfig
 import com.telebirr.forwarder.data.model.QueuedMessageEntity
 import com.telebirr.forwarder.service.ForwarderForegroundService
 import com.telebirr.forwarder.ui.screens.ComplaintsScreen
 import com.telebirr.forwarder.ui.screens.DashboardScreen
+import com.telebirr.forwarder.ui.screens.DebugSimulationHost
 import com.telebirr.forwarder.ui.screens.LockScreen
 import com.telebirr.forwarder.ui.screens.MessageDetailDialog
 import com.telebirr.forwarder.ui.screens.SettingsScreen
-import com.telebirr.forwarder.ui.screens.SimulationDialog
 import com.telebirr.forwarder.ui.theme.TelebirrBackground
 import com.telebirr.forwarder.ui.theme.TelebirrDark
 import com.telebirr.forwarder.ui.theme.TelebirrForwarderTheme
@@ -152,7 +153,7 @@ class MainActivity : ComponentActivity() {
                                         DashboardScreen(
                                             viewModel = viewModel,
                                             onNavigateToSettings = { navController.navigate("settings") },
-                                            onOpenSimulation = { showSimulationDialog = true },
+                                            onOpenSimulation = if (BuildConfig.DEBUG) ({ showSimulationDialog = true }) else null,
                                             onSelectMessage = { message -> selectedMessage = message },
                                             onLockApp = { viewModel.lockNow() }
                                         )
@@ -185,14 +186,13 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
-                        if (showSimulationDialog) {
-                            SimulationDialog(
-                                onDismiss = { showSimulationDialog = false },
-                                onSimulate = { sender, body ->
-                                    viewModel.simulateIncomingSms(sender, body)
-                                }
-                            )
-                        }
+                        DebugSimulationHost(
+                            show = showSimulationDialog,
+                            onDismiss = { showSimulationDialog = false },
+                            onSimulate = { sender, body ->
+                                viewModel.simulateIncomingSms(sender, body)
+                            }
+                        )
                     }
                 }
             }

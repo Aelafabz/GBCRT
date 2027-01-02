@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.gson.Gson
+import com.telebirr.forwarder.BuildConfig
 import com.telebirr.forwarder.data.crypto.SecurityUtils
 import com.telebirr.forwarder.data.engine.CustomRegexRules
 import com.telebirr.forwarder.data.engine.EngineRegistry
@@ -367,6 +368,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun simulateIncomingSms(sender: String, body: String) {
+        if (!BuildConfig.DEBUG) return
         viewModelScope.launch {
             val currentSettings = prefs.getSettings()
             val engine = EngineRegistry.getEngine(currentSettings.activeEngineId, currentSettings.customRegexRules)

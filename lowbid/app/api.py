@@ -456,7 +456,11 @@ async def submit_user_complaint(
                 {"pid": str(target_ref_id), "uid": user_id}
             )
             linked_purgatory = p_res.mappings().first()
-            if linked_purgatory:
+            if linked_purgatory and linked_purgatory["status"] != "moved_to_hell":
+                if linked_purgatory["status"] == "matched":
+                    raise HTTPException(status_code=400, detail="This bid is already confirmed.")
+                if linked_purgatory["status"] != "pending_match":
+                    raise HTTPException(status_code=400, detail="A complaint has already been submitted for this bid.")
                 item_id = str(linked_purgatory["item_id"])
                 claimed_amount = float(linked_purgatory["claimed_amount"])
                 bid_amount = float(linked_purgatory["bid_amount"])
@@ -466,13 +470,13 @@ async def submit_user_complaint(
                         SET status = 'complaint_submitted',
                             complaint_at = CURRENT_TIMESTAMP,
                             complaint_notes = :notes,
-                            claimed_tx_id = COALESCE(:tx_id, claimed_tx_id),
                             manual_eval_status = 'pending_review'
                         WHERE purgatory_id = :pid
                     """),
-                    {"pid": str(target_ref_id), "notes": clean_notes, "tx_id": clean_tx}
+                    {"pid": str(target_ref_id), "notes": clean_notes}
                 )
             else:
+                linked_purgatory = None
                 h_res = await db.execute(
                     text("SELECT * FROM bids_hell WHERE purgatory_id = :pid AND user_id = :uid"),
                     {"pid": str(target_ref_id), "uid": user_id}
@@ -480,6 +484,15 @@ async def submit_user_complaint(
                 linked_hell = h_res.mappings().first()
                 if not linked_hell:
                     raise HTTPException(status_code=404, detail="Referenced bid record was not found.")
+                if linked_hell["status"] != "unclaimed":
+                    raise HTTPException(status_code=400, detail="A complaint has already been submitted or resolved for this bid.")
+                deadline = linked_hell["complaint_deadline"]
+                if isinstance(deadline, str):
+                    deadline = datetime.fromisoformat(deadline.replace("Z", "+00:00"))
+                if deadline and deadline.tzinfo is None:
+                    deadline = deadline.replace(tzinfo=timezone.utc)
+                if deadline and datetime.now(timezone.utc) > deadline:
+                    raise HTTPException(status_code=400, detail="The 30-day complaint window for this auction has expired.")
                 item_id = str(linked_hell["item_id"])
                 claimed_amount = float(linked_hell["claimed_amount"])
                 bid_amount = float(linked_hell["bid_amount"])
@@ -488,11 +501,10 @@ async def submit_user_complaint(
                         UPDATE bids_hell
                         SET status = 'complaint_submitted',
                             complaint_submitted_at = CURRENT_TIMESTAMP,
-                            complaint_notes = :notes,
-                            claimed_tx_id = COALESCE(:tx_id, claimed_tx_id)
+                            complaint_notes = :notes
                         WHERE purgatory_id = :pid
                     """),
-                    {"pid": str(target_ref_id), "notes": clean_notes, "tx_id": clean_tx}
+                    {"pid": str(target_ref_id), "notes": clean_notes}
                 )
 
         complaint_id = str(uuid.uuid4())
@@ -850,7 +862,7 @@ async def admin_create_and_publish_item(
                 channel_error = str(exc)
                 logger.warning(f"Channel post failed for item {item_id}: {exc}")
         else:
-            channel_error = "Telegram bot token or CHANNEL_ID not configured."
+            channel_error = "Telegram channel posting is not configured."
 
         await log_activity(
             db,

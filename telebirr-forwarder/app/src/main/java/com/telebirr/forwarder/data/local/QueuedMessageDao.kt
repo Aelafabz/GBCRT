@@ -14,6 +14,16 @@ interface QueuedMessageDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(message: QueuedMessageEntity)
 
+    @Query("""
+        SELECT EXISTS(
+            SELECT 1 FROM queued_messages
+            WHERE originatingAddress = :address
+              AND rawBody = :body
+              AND ABS(receivedTimestamp - :timestamp) <= 2000
+        )
+    """)
+    suspend fun existsDuplicate(address: String, body: String, timestamp: Long): Boolean
+
     // FIFO queue retrieval: pending items ordered by arrival time
     @Query("SELECT * FROM queued_messages WHERE status = 'PENDING' ORDER BY receivedTimestamp ASC")
     suspend fun getPendingMessages(): List<QueuedMessageEntity>

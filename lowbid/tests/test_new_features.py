@@ -28,6 +28,7 @@ import app.database
 import app.auth
 import app.api
 import app.activity_service
+import app.validation
 
 app.database.engine = create_async_engine(os.environ["DATABASE_URL"], echo=False)
 app.database.AsyncSessionLocal = async_sessionmaker(
@@ -382,3 +383,101 @@ async def _run_end_to_end():
         assert act_data["summary_counts"]["manual_approvals"] >= 1
         assert act_data["summary_counts"]["auctions_published"] >= 1
         assert act_data["uptime"]["uptime_seconds"] >= 0
+
+
+def test_complaint_cannot_redirect_claim_or_reopen():
+    asyncio.run(_run_complaint_security_checks())
+
+
+async def _run_complaint_security_checks():
+    from sqlalchemy.exc import IntegrityError
+
+    app.api.redis_client = None
+    uid = 777001
+    hdr = {"X-Telegram-Init-Data": make_telegram_init_data(uid, "sec_tester")}
+    item_id = str(uuid.uuid4())
+    p_pending = str(uuid.uuid4())
+    p_matched = str(uuid.uuid4())
+    p_hell = str(uuid.uuid4())
+
+    async with app.database.AsyncSessionLocal() as db:
+        async with db.begin():
+            await db.execute(
+                text("""INSERT OR IGNORE INTO users (user_id, username, telebirr_name, telebirr_phone)
+                        VALUES (:u, 'sec_tester', 'Sec Tester', '0911001122')"""),
+                {"u": uid},
+            )
+            await db.execute(
+                text("""INSERT INTO items (item_id, title, deadline, ticket_price_etb, status)
+                        VALUES (:i, 'Security Test Item', :d, 50.00, 'active')"""),
+                {"i": item_id, "d": datetime.now(timezone.utc) + timedelta(hours=2)},
+            )
+            await db.execute(
+                text("""INSERT INTO bids_purgatory (purgatory_id, item_id, user_id, telebirr_phone,
+                            telebirr_name, claimed_tx_id, claimed_amount, bid_amount, status)
+                        VALUES (:p, :i, :u, '0911001122', 'Sec Tester', 'ORIGTX001', 50.00, 15.00, 'pending_match')"""),
+                {"p": p_pending, "i": item_id, "u": uid},
+            )
+            await db.execute(
+                text("""INSERT INTO bids_purgatory (purgatory_id, item_id, user_id, telebirr_phone,
+                            telebirr_name, claimed_tx_id, claimed_amount, bid_amount, status)
+                        VALUES (:p, :i, :u, '0911001122', 'Sec Tester', 'MATCHEDTX1', 50.00, 16.00, 'matched')"""),
+                {"p": p_matched, "i": item_id, "u": uid},
+            )
+            await db.execute(
+                text("""INSERT INTO bids_purgatory (purgatory_id, item_id, user_id, telebirr_phone,
+                            telebirr_name, claimed_tx_id, claimed_amount, bid_amount, status)
+                        VALUES (:p, :i, :u, '0911001122', 'Sec Tester', 'HELLTX001', 50.00, 17.00, 'moved_to_hell')"""),
+                {"p": p_hell, "i": item_id, "u": uid},
+            )
+
+    transport = ASGITransport(app=fastapi_app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        # 1. Complaint on pending_match must NOT overwrite bids_purgatory.claimed_tx_id
+        r1 = await client.post(
+            f"/api/telebirr/purgatory/{p_pending}/complaint",
+            headers=hdr,
+            json={"claimed_tx_id": "VICTIMTX99", "complaint_notes": "Trying to redirect claim"},
+        )
+        assert r1.status_code == 200
+        cid = r1.json()["complaint_id"]
+
+        # 2. Cannot file a complaint on an already-matched row
+        r2 = await client.post(
+            "/api/user/complaints",
+            headers=hdr,
+            json={"reference_id": p_matched, "claimed_tx_id": "VICTIMTX99", "complaint_notes": "Reopen matched"},
+        )
+        assert r2.status_code == 400
+
+        # 3. Cannot reopen a moved_to_hell row via purgatory when not in bids_hell
+        app.validation._MEMORY_RATE_LIMITS.clear()
+        r3 = await client.post(
+            "/api/user/complaints",
+            headers=hdr,
+            json={"reference_id": p_hell, "claimed_tx_id": "VICTIMTX99", "complaint_notes": "Reopen hell"},
+        )
+        assert r3.status_code == 404
+
+    async with app.database.AsyncSessionLocal() as db:
+        purg_tx = (await db.execute(
+            text("SELECT claimed_tx_id FROM bids_purgatory WHERE purgatory_id = :p"),
+            {"p": p_pending},
+        )).scalar()
+        comp_tx = (await db.execute(
+            text("SELECT claimed_tx_id FROM complaints WHERE complaint_id = :c"),
+            {"c": cid},
+        )).scalar()
+        assert purg_tx == "ORIGTX001"
+        assert comp_tx == "VICTIMTX99"
+
+        # 4. Unique index blocks two open claims with the same transaction number (case-insensitive)
+        with pytest.raises(IntegrityError):
+            async with app.database.AsyncSessionLocal() as db2:
+                async with db2.begin():
+                    await db2.execute(
+                        text("""INSERT INTO bids_purgatory (purgatory_id, item_id, user_id, telebirr_phone,
+                                    telebirr_name, claimed_tx_id, claimed_amount, bid_amount, status)
+                                VALUES (:p, :i, :u, '0911001122', 'Sec Tester', 'origtx001', 50.00, 18.00, 'pending_match')"""),
+                        {"p": str(uuid.uuid4()), "i": item_id, "u": uid},
+                    )

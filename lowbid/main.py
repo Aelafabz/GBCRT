@@ -131,6 +131,9 @@ POSTGRES_DDL_STATEMENTS = [
     "CREATE INDEX IF NOT EXISTS idx_purgatory_tx_id ON bids_purgatory (claimed_tx_id)",
     "CREATE INDEX IF NOT EXISTS idx_purgatory_phone ON bids_purgatory (telebirr_phone)",
     "CREATE INDEX IF NOT EXISTS idx_purgatory_idempotency ON bids_purgatory (user_id, idempotency_key)",
+    """CREATE UNIQUE INDEX IF NOT EXISTS idx_unique_purgatory_open_tx
+       ON bids_purgatory (UPPER(claimed_tx_id))
+       WHERE claimed_tx_id IS NOT NULL AND status IN ('pending_match', 'complaint_submitted')""",
     """
     CREATE TABLE IF NOT EXISTS bids_hell (
         hell_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -283,6 +286,11 @@ SQLITE_DDL_STATEMENTS = [
         idempotency_key TEXT,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     )
+    """,
+    """
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_unique_purgatory_open_tx
+    ON bids_purgatory (UPPER(claimed_tx_id))
+    WHERE claimed_tx_id IS NOT NULL AND status IN ('pending_match', 'complaint_submitted')
     """,
     """
     CREATE TABLE IF NOT EXISTS bids_hell (

@@ -36,7 +36,7 @@ import java.util.Locale
 fun DashboardScreen(
     viewModel: MainViewModel,
     onNavigateToSettings: () -> Unit,
-    onOpenSimulation: () -> Unit,
+    onOpenSimulation: (() -> Unit)? = null,
     onSelectMessage: (QueuedMessageEntity) -> Unit,
     onLockApp: () -> Unit
 ) {
@@ -84,12 +84,14 @@ fun DashboardScreen(
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = TelebirrDark),
                 actions = {
-                    IconButton(onClick = onOpenSimulation) {
-                        Icon(
-                            Icons.Default.AddComment,
-                            contentDescription = "Simulate SMS",
-                            tint = Color.White
-                        )
+                    onOpenSimulation?.let { openSim ->
+                        IconButton(onClick = openSim) {
+                            Icon(
+                                Icons.Default.AddComment,
+                                contentDescription = "Simulate SMS",
+                                tint = Color.White
+                            )
+                        }
                     }
                     if (settings.isLockEnabled && settings.passwordHash.isNotBlank()) {
                         IconButton(onClick = onLockApp) {
@@ -305,7 +307,7 @@ fun DashboardScreen(
                             ) {
                                 Text("Security Protocol:", color = TextSecondary, fontSize = 12.sp)
                                 Text(
-                                    if (settings.isEncryptionEnabled) "AES-256-GCM Authenticated" else "Plaintext HTTP JSON",
+                                    if (settings.isEncryptionEnabled) "Encrypted" else "Unencrypted",
                                     color = if (settings.isEncryptionEnabled) StatusInFlight else TextSecondary,
                                     fontWeight = FontWeight.Medium,
                                     fontSize = 12.sp
@@ -429,9 +431,11 @@ fun DashboardScreen(
                             color = TextSecondary.copy(alpha = 0.7f),
                             fontSize = 12.sp
                         )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        OutlinedButton(onClick = onOpenSimulation) {
-                            Text("Simulate SMS Test")
+                        onOpenSimulation?.let { openSim ->
+                            Spacer(modifier = Modifier.height(12.dp))
+                            OutlinedButton(onClick = openSim) {
+                                Text("Simulate SMS Test")
+                            }
                         }
                     }
                 }

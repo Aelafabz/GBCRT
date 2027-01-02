@@ -240,6 +240,15 @@ async def receive_payment_sms(message: Message):
             if used:
                 await message.answer("That transaction number has already been used.")
                 return
+            open_claim = (await db.execute(
+                text("""SELECT 1 FROM bids_purgatory
+                        WHERE UPPER(claimed_tx_id) = :t
+                          AND status IN ('pending_match', 'complaint_submitted')"""),
+                {"t": tx_id},
+            )).first()
+            if open_claim:
+                await message.answer("That transaction number is already pending verification.")
+                return
             order = (await db.execute(
                 text("""SELECT purgatory_id FROM bids_purgatory
                         WHERE user_id = :u AND status = 'pending_match'

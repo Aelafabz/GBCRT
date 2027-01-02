@@ -311,7 +311,7 @@
     <div class="modal-box" style="max-width: 400px;">
       <h2 style="font-size: 20px; font-weight: 800; margin-bottom: 6px;">Admin Dashboard Login</h2>
       <p style="font-size: 13px; color: var(--text-muted); margin-bottom: 14px;">
-        Enter your <code>ADMIN_DASHBOARD_PASSWORD</code> to access auctions, payments, and telemetry.
+        Enter your admin password to continue.
       </p>
       <label class="field-label" for="admin-password-input">Admin Password</label>
       <input type="password" id="admin-password-input" placeholder="Enter admin password" onkeydown="if (event.key === 'Enter') submitAdminLogin()" style="width: 100%; padding: 10px 12px; background: #131d2e; border: 1px solid var(--card-border); border-radius: 8px; color: #fff; font-size: 14px;">
@@ -360,7 +360,7 @@
           <label style="font-size: 13px; font-weight: 600;">Active Channel:</label>
           <select id="channel-select" onchange="changeChannel()" style="max-width: 280px;">
             <option value="local_network">Local Network (Wi-Fi / LAN)</option>
-            <option value="emulator">Android Studio Emulator (10.0.2.2)</option>
+            <option value="emulator">Local Test Device</option>
             <option value="production">Production Public URL</option>
           </select>
         </div>
@@ -376,7 +376,7 @@
           </div>
           <div style="margin-top: 10px; font-size: 12px;">
             <span style="color: var(--text-muted);">
-              AES-256-GCM Key: <code id="active-key-text" style="color: #6ee7b7;">-</code> (configured on server)
+              Encryption Key: <code id="active-key-text" style="color: #6ee7b7;">-</code> (configured on server)
             </span>
           </div>
         </div>
@@ -388,7 +388,7 @@
           <button class="tab-btn active" onclick="switchTab('purgatory', this)">Purgatory (<span id="tab-count-purg">0</span>)</button>
           <button class="tab-btn" onclick="switchTab('sms', this)">Phone SMS Payments (<span id="tab-count-sms">0</span>)</button>
           <button class="tab-btn" onclick="switchTab('hell', this)">Hell (<span id="tab-count-hell">0</span>)</button>
-          <button class="tab-btn" onclick="switchTab('simulate', this)">Simulator Tool</button>
+          <button class="tab-btn" onclick="switchTab('simulate', this)">Payment Test</button>
         </div>
 
         <div id="tab-purgatory" class="tab-content">
@@ -454,9 +454,9 @@
 
         <div id="tab-simulate" class="tab-content" style="display: none;">
           <div style="max-width: 520px;">
-            <h4 style="font-size: 15px; margin-bottom: 6px;">Simulate Phone SMS Forwarding</h4>
+            <h4 style="font-size: 15px; margin-bottom: 6px;">Manual Payment Test</h4>
             <p style="font-size: 12px; color: var(--text-muted); margin-bottom: 10px;">
-              Simulate an incoming Telebirr SMS to test transaction-number &amp; exact-amount matching and Purgatory promotion.
+              Test incoming payment verification by transaction number and exact amount.
             </p>
             <label class="field-label">Transaction ID</label>
             <input type="text" id="sim-tx" value="CC49O55U1N">
@@ -466,7 +466,7 @@
             <input type="text" id="sim-phone" value="0911223344">
             <label class="field-label">Payer Name</label>
             <input type="text" id="sim-name" value="ABEBE KEBEDE">
-            <button class="btn btn-primary" onclick="simulateIncomingSms()" style="margin-top: 14px;">Simulate &amp; Forward to Server</button>
+            <button class="btn btn-primary" onclick="simulateIncomingSms()" style="margin-top: 14px;">Send Payment Test</button>
             <div id="sim-result" style="margin-top: 10px; font-size: 13px;"></div>
           </div>
         </div>
@@ -1090,7 +1090,7 @@
         if (resp.ok) {
           const chMsg = data.channel_posted
             ? `Forwarded to channel (Message #${data.channel_post_id})`
-            : `Saved to DB (Channel forward skipped: ${escapeHtml(data.channel_error || 'not configured')})`;
+            : `Auction saved (Channel post skipped: ${escapeHtml(data.channel_error || 'not configured')})`;
           resEl.innerHTML = `<span style="color: var(--heaven); font-weight: 700;">Auction created! ${chMsg}</span>`;
           document.getElementById('post-title').value = '';
           document.getElementById('post-desc').value = '';

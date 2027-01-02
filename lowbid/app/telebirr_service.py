@@ -52,9 +52,9 @@ def get_channel_info() -> dict:
             "recommended": True
         },
         "emulator": {
-            "name": "Android Emulator Loopback",
+            "name": "Local Test Loopback",
             "url": f"http://10.0.2.2:{port}/api/telebirr/webhook",
-            "description": "For testing inside Android Studio virtual device emulator."
+            "description": "For local device testing."
         },
         "production": {
             "name": "Production Server / Public Domain",

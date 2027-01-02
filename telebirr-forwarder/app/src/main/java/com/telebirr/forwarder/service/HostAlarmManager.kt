@@ -18,10 +18,12 @@ object HostAlarmManager {
     private const val TAG = "HostAlarmManager"
     private const val PREFS_NAME = "telebirr_host_alarm_prefs"
     private const val KEY_SILENCE_UNTIL_MS = "silence_until_ms"
+    private const val KEY_FIRST_FAILURE_AT_MS = "first_failure_at_ms"
     const val MANUAL_SILENCE_DURATION_MS = HostAlarmCoordinator.MANUAL_SILENCE_DURATION_MS
 
     private var activeRingtone: Ringtone? = null
     private var coordinator: HostAlarmCoordinator? = null
+    private var connectionTracker: HostConnectionTracker? = null
 
     @Synchronized
     private fun getCoordinator(context: Context): HostAlarmCoordinator {
@@ -37,6 +39,48 @@ object HostAlarmManager {
             }
         }
         return HostAlarmCoordinator(store).also { coordinator = it }
+    }
+
+    @Synchronized
+    private fun getConnectionTracker(context: Context): HostConnectionTracker {
+        val existing = connectionTracker
+        if (existing != null) return existing
+
+        val prefs: SharedPreferences = context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val store = object : ConnectionFailureStore {
+            override fun getFirstFailureAtMs(): Long = prefs.getLong(KEY_FIRST_FAILURE_AT_MS, 0L)
+            override fun setFirstFailureAtMs(timestampMs: Long) {
+                prefs.edit().putLong(KEY_FIRST_FAILURE_AT_MS, timestampMs).apply()
+            }
+        }
+        return HostConnectionTracker(store).also { connectionTracker = it }
+    }
+
+    @Synchronized
+    fun recordHostReachable(context: Context) {
+        getConnectionTracker(context).recordSuccess()
+        clearAlarmOnRecovery(context)
+        AppRuntimeState.markServerReachable()
+    }
+
+    @Synchronized
+    fun handleUnreachableHost(context: Context, reason: String, alarmEnabled: Boolean) {
+        val tracker = getConnectionTracker(context)
+        when (tracker.recordFailure()) {
+            ConnectionLossStatus.PINGING -> {
+                val elapsedSec = tracker.elapsedFailureMs() / 1000L
+                Log.i(TAG, "Host unreachable; re-pinging before admitting loss (${elapsedSec}s / 600s): $reason")
+            }
+
+            ConnectionLossStatus.CONNECTION_LOST -> {
+                if (alarmEnabled) {
+                    triggerAlarm(context, reason)
+                } else {
+                    AppRuntimeState.markServerUnreachable(reason, alarmTriggered = false)
+                }
+            }
+        }
     }
 
     @Synchronized
@@ -96,6 +140,7 @@ object HostAlarmManager {
         stopAudioAndVibration(context)
         NotificationHelper.cancelHostAlarmNotification(context)
 
+        getConnectionTracker(context).recordSuccess()
         getCoordinator(context).clearOnRecovery()
         ForwarderForegroundService.cancelAlarmRecheck(context)
         WorkScheduler.cancelAlarmRecheck(context)
